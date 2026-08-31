@@ -1,0 +1,221 @@
+name: MRT Builds
+on:
+  push:
+    branches: [mrt]
+    tags: ['*-mrt.*']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}|${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  SCONS_FLAGS: >-
+    dev_mode=yes
+    module_text_server_fb_enabled=yes
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux editor
+            os: ubuntu-24.04
+            platform: linuxbsd
+            target: editor
+            cache-name: mrt-linux-editor
+            bin: ./bin/godot.linuxbsd.editor.x86_64
+          - name: Linux template
+            os: ubuntu-24.04
+            platform: linuxbsd
+            target: template_release
+            scons-flags: debug_symbols=no
+            cache-name: mrt-linux-template
+            bin: ./bin/godot.linuxbsd.template_release.x86_64
+          - name: Windows editor
+            os: windows-latest
+            platform: windows
+            target: editor
+            cache-name: mrt-windows-editor
+            bin: ./bin/godot.windows.editor.x86_64.exe
+          - name: Windows template
+            os: windows-latest
+            platform: windows
+            target: template_release
+            scons-flags: debug_symbols=no
+            cache-name: mrt-windows-template
+            bin: ./bin/godot.windows.template_release.x86_64.exe
+          # Standard arm64 macOS runners are capacity-constrained; Intel cross-builds both slices.
+          - name: macOS editor
+            os: macos-26-intel
+            platform: macos
+            target: editor
+            cache-name: mrt-macos-editor
+            bin: ./bin/godot.macos.editor.universal
+          - name: macOS template
+            os: macos-26-intel
+            platform: macos
+            target: template_release
+            scons-flags: debug_symbols=no
+            cache-name: mrt-macos-template
+            bin: ./bin/godot.macos.template_release.universal
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Restore Godot build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      - name: Linux dependencies
+        if: matrix.platform == 'linuxbsd'
+        run: |
+          sudo apt-get update
+          sudo apt-get install libwayland-bin mesa-vulkan-drivers
+
+      - name: Download pre-built AccessKit
+        shell: sh
+        id: accesskit-sdk
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then
+            echo "ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download Direct3D 12 SDK components (Windows)
+        if: matrix.platform == 'windows'
+        shell: sh
+        id: d3d12-sdk
+        continue-on-error: true
+        run: |
+          if python ./misc/scripts/install_d3d12_sdk_windows.py; then
+            echo "ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Windows: Direct3D 12 SDK installation failed, building without Direct3D 12 support."
+            echo "ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download pre-built ANGLE (Windows/macOS)
+        if: matrix.platform == 'windows' || matrix.platform == 'macos'
+        shell: sh
+        id: angle-sdk
+        continue-on-error: true
+        run: |
+          if python ./misc/scripts/install_angle.py; then
+            echo "ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANGLE SDK installation failed, building without ANGLE support."
+            echo "ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Vulkan SDK (macOS)
+        if: matrix.platform == 'macos'
+        shell: sh
+        id: vulkan-sdk
+        continue-on-error: true
+        run: |
+          if sh misc/scripts/install_vulkan_sdk_macos.sh; then
+            echo "ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::macOS: Vulkan SDK installation failed, building without Vulkan support."
+            echo "ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compilation (Linux)
+        if: matrix.platform == 'linuxbsd'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} accesskit=${{ steps.accesskit-sdk.outputs.ENABLED }}
+          platform: linuxbsd
+          target: ${{ matrix.target }}
+
+      - name: Compilation (Windows)
+        if: matrix.platform == 'windows'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} d3d12=${{ steps.d3d12-sdk.outputs.ENABLED }} angle=${{ steps.angle-sdk.outputs.ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ENABLED }}
+          platform: windows
+          target: ${{ matrix.target }}
+
+      - name: Compilation (macOS x86_64)
+        if: matrix.platform == 'macos'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} arch=x86_64 vulkan=${{ steps.vulkan-sdk.outputs.ENABLED }} angle=${{ steps.angle-sdk.outputs.ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ENABLED }} metal=no
+          platform: macos
+          target: ${{ matrix.target }}
+
+      - name: Compilation (macOS arm64)
+        if: matrix.platform == 'macos'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} arch=arm64 vulkan=${{ steps.vulkan-sdk.outputs.ENABLED }} angle=${{ steps.angle-sdk.outputs.ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ENABLED }}
+          platform: macos
+          target: ${{ matrix.target }}
+
+      - name: Save Godot build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Prepare artifact (Linux/macOS)
+        if: matrix.platform != 'windows'
+        run: |
+          if [ "${{ matrix.platform }}" == "macos" ]; then
+            lipo -create ./bin/godot.macos.${{ matrix.target }}.x86_64 ./bin/godot.macos.${{ matrix.target }}.arm64 \
+              -output ./bin/godot.macos.${{ matrix.target }}.universal
+            rm ./bin/godot.macos.${{ matrix.target }}.x86_64 ./bin/godot.macos.${{ matrix.target }}.arm64
+          fi
+          rm -rf ./bin/build_deps
+          strip bin/godot.*
+          chmod +x bin/godot.*
+
+      - name: Prepare artifact (Windows)
+        if: matrix.platform == 'windows'
+        run: |
+          Remove-Item bin/build_deps -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item bin/* -Include *.exp,*.lib,*.pdb -Force
+
+      - name: Upload artifact
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: ${{ matrix.cache-name }}
+
+      - name: Version check
+        if: matrix.platform != 'windows'
+        run: ${{ matrix.bin }} --version
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: mrt-*
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/**/*

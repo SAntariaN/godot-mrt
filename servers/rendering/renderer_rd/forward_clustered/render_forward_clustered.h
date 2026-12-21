@@ -54,6 +54,8 @@
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
+#define RB_TEX_OBJECT_ID SNAME("object_id")
+#define RB_TEX_OBJECT_ID_MSAA SNAME("object_id_msaa")
 
 namespace RendererSceneRenderImplementation {
 
@@ -88,6 +90,8 @@ class RenderForwardClustered : public RendererSceneRenderRD {
 	SceneShaderForwardClustered scene_shader;
 
 public:
+	bool is_object_id_mrt_enabled() const { return object_id_mrt_enabled; }
+
 	/* Framebuffer */
 
 	class RenderBufferDataForwardClustered : public RenderBufferCustomDataRD {
@@ -143,6 +147,12 @@ public:
 		RID get_voxelgi(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI, p_layer, 0); }
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
+		void ensure_object_id();
+		bool has_object_id() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID); }
+		RID get_object_id() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID); }
+		RID get_object_id(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID, p_layer, 0); }
+		RID get_object_id_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID_MSAA, p_layer, 0); }
+
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
 
@@ -166,11 +176,14 @@ public:
 		static uint32_t get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+		static RD::DataFormat get_object_id_format();
+		static uint32_t get_object_id_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 	};
 
 private:
 	virtual void setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
+	bool object_id_mrt_enabled = false;
 	RID render_base_uniform_set;
 
 	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
@@ -227,6 +240,7 @@ private:
 		bool reverse_cull = false;
 		PassMode pass_mode = PASS_MODE_COLOR;
 		uint32_t color_pass_flags = 0;
+		bool object_id_mrt = false;
 		bool no_gi = false;
 		uint32_t view_count = 1;
 		RID render_pass_uniform_set;
@@ -359,6 +373,8 @@ private:
 			float model_precision[4];
 			float prev_model_precision[4];
 #endif
+			uint32_t object_id;
+			uint32_t pad[3];
 
 			// These setters allow us to copy the data over with operation when using floats.
 			inline void set_lightmap_uv_scale(const Rect2 &p_rect) {
@@ -668,6 +684,7 @@ private:
 				uint32_t use_32_bit_shadows : 1;
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
+				uint32_t use_object_id : 1;
 			};
 		};
 	};

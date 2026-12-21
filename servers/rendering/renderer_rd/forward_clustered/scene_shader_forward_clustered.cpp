@@ -319,6 +319,10 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 				shader_flags |= SHADER_COLOR_PASS_FLAG_MULTIVIEW;
 			}
 
+			if (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_OBJECT_ID) {
+				shader_flags |= SHADER_COLOR_PASS_FLAG_OBJECT_ID;
+			}
+
 			return ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + shader_flags;
 		} break;
 		default: {
@@ -343,11 +347,16 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 			"WIREFRAME:", p_pipeline_key.wireframe);
 #endif
 
-	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors
+	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors, attachment 3: Object ID.
+	bool object_id_mrt = p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS && (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_OBJECT_ID);
+	int color_pass_attachment_count = object_id_mrt ? 4 : 3;
 	RD::PipelineColorBlendState::Attachment blend_attachment = blend_mode_to_blend_attachment(BlendMode(blend_mode));
 	RD::PipelineColorBlendState blend_state_color_blend;
 	blend_state_color_blend.attachments = { blend_attachment, RD::PipelineColorBlendState::Attachment(), RD::PipelineColorBlendState::Attachment() };
-	RD::PipelineColorBlendState blend_state_color_opaque = RD::PipelineColorBlendState::create_disabled(3);
+	if (object_id_mrt) {
+		blend_state_color_blend.attachments.push_back(RD::PipelineColorBlendState::Attachment());
+	}
+	RD::PipelineColorBlendState blend_state_color_opaque = RD::PipelineColorBlendState::create_disabled(color_pass_attachment_count);
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness = RD::PipelineColorBlendState::create_disabled(1);
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness_giprobe = RD::PipelineColorBlendState::create_disabled(2);
 
@@ -666,10 +675,14 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			"\n#define USE_MULTIVIEW\n", // SHADER_COLOR_PASS_FLAG_MULTIVIEW
 			"\n#define MOTION_VECTORS\n", // SHADER_COLOR_PASS_FLAG_MOTION_VECTORS
 		};
+		if (GLOBAL_GET("rendering/forward_plus/object_id_mrt")) {
+			color_pass_flags.push_back("\n#define USE_OBJECT_ID_MRT\n"); // SHADER_COLOR_PASS_FLAG_OBJECT_ID
+		}
 
-		for (int i = 0; i < SHADER_COLOR_PASS_FLAG_COUNT; i++) {
+		const int color_pass_flag_count = 1 << color_pass_flags.size();
+		for (int i = 0; i < color_pass_flag_count; i++) {
 			String version = "";
-			for (int j = 0; (1 << j) < SHADER_COLOR_PASS_FLAG_COUNT; j += 1) {
+			for (int j = 0; (1 << j) < color_pass_flag_count; j += 1) {
 				if ((1 << j) & i) {
 					version += color_pass_flags[j];
 				}

@@ -374,6 +374,8 @@ struct InstanceData {
 	vec4 model_precision;
 	vec4 prev_model_precision;
 #endif
+	uint object_id;
+	uint pad[3];
 };
 
 layout(set = 1, binding = 2, std430) buffer restrict readonly InstanceDataBuffer {

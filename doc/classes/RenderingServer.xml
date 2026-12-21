@@ -1993,7 +1993,7 @@
 			<return type="int" />
 			<param index="0" name="instance" type="RID" />
 			<description>
-				Returns the nonzero render object ID assigned to the given instance. Instances attached to the same Object ID share the same render object ID. Render object IDs are stable while any instance sharing their Object ID is alive, and may be reused after the last instance in the group is freed.
+				Returns the nonzero render object ID assigned to the given geometry instance, or [code]0[/code] if the instance does not render geometry. Instances attached to the same Object ID share the same render object ID. Render object IDs are stable while any instance sharing their Object ID is alive, and may be reused after the last instance in the group is freed.
 			</description>
 		</method>
 		<method name="instance_set_base">

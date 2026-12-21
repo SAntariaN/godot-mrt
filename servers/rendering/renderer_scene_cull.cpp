@@ -559,18 +559,28 @@ void RendererSceneCull::scenario_add_viewport_visibility_mask(RID p_scenario, RI
 /* INSTANCING API */
 
 void RendererSceneCull::_set_instance_object_id(Instance *p_instance, ObjectID p_object_id) {
-	if (p_instance->object_id == p_object_id && p_instance->render_object_id != 0) {
-		return;
+	bool is_geometry = (1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK;
+	if (p_instance->object_id == p_object_id) {
+		if (is_geometry && p_instance->render_object_id != 0) {
+			return;
+		}
+		if (!is_geometry && p_instance->render_object_id == 0) {
+			return;
+		}
 	}
 
 	if (p_instance->render_object_id != 0) {
 		render_object_id_allocator.release(p_instance->render_object_id);
+		p_instance->render_object_id = 0;
 	}
 
 	p_instance->object_id = p_object_id;
-	p_instance->render_object_id = render_object_id_allocator.acquire(p_object_id);
+	if (!is_geometry) {
+		return;
+	}
 
-	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && p_instance->base_data) {
+	p_instance->render_object_id = render_object_id_allocator.acquire(p_object_id);
+	if (p_instance->base_data) {
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
 		if (geom->geometry_instance) {
 			geom->geometry_instance->set_render_object_id(p_instance->render_object_id);
@@ -600,7 +610,6 @@ void RendererSceneCull::instance_initialize(RID p_rid) {
 	instance_owner.initialize_rid(p_rid);
 	Instance *instance = instance_owner.get_or_null(p_rid);
 	instance->self = p_rid;
-	_set_instance_object_id(instance, ObjectID());
 }
 
 void RendererSceneCull::_instance_update_mesh_instance(Instance *p_instance) const {
@@ -745,6 +754,9 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 
 	instance->base_type = RSE::INSTANCE_NONE;
 	instance->base = RID();
+	if (!p_base.is_valid()) {
+		_set_instance_object_id(instance, instance->object_id);
+	}
 
 	if (p_base.is_valid()) {
 		instance->base_type = RSG::utilities->get_base_type(p_base);
@@ -753,6 +765,8 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 		if (instance->base_type == RSE::INSTANCE_NONE && RendererSceneOcclusionCull::get_singleton()->is_occluder(p_base)) {
 			instance->base_type = RSE::INSTANCE_OCCLUDER;
 		}
+
+		_set_instance_object_id(instance, instance->object_id);
 
 		switch (instance->base_type) {
 			case RSE::INSTANCE_NONE: {
@@ -4485,8 +4499,6 @@ bool RendererSceneCull::free(RID p_rid) {
 		instance->instance_uniforms.free(instance->self);
 		update_dirty_instances(); //in case something changed this
 
-		render_object_id_allocator.release(instance->render_object_id);
-		instance->render_object_id = 0;
 		instance_owner.free(p_rid);
 	} else {
 		return false;

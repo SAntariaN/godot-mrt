@@ -3027,17 +3027,6 @@
 		<member name="rendering/environment/volumetric_fog/volume_size" type="int" setter="" getter="" default="64">
 			Base size used to determine size of froxel buffer in the camera X-axis and Y-axis. The final size is scaled by the aspect ratio of the screen, so actual values may differ from what is set. Set a larger size for more detailed fog, set a smaller size for better performance.
 		</member>
-		<member name="rendering/forward_plus/object_id_mrt" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], adds an object ID MRT attachment to the Forward+ color pass. Each rendered pixel writes the low 32 bits of the rendered scene object's [code]ObjectID[/code] (see [method Object.get_instance_id]) into an [code]R32_UINT[/code] texture. Pixels not covered by geometry contain [code]0[/code].
-			[b]Note:[/b] In [method CompositorEffect._render_callback], the object ID texture can be accessed with:
-			[codeblock]
-			var render_scene_buffers = render_data.get_render_scene_buffers()
-			var object_id_buffer = render_scene_buffers.get_texture("forward_clustered", "object_id")
-			[/codeblock]
-			The stored value is only the low 32 bits of the 64-bit [code]ObjectID[/code]. It is stable while the object is alive and unique among live objects, but it cannot be used for [method @GlobalScope.instance_from_id] lookups or long-term storage, and it may alias after object destruction and slot reuse.
-			[b]Note:[/b] This setting only applies to the Forward+ renderer. It is not supported when 3D MSAA is enabled; the attachment is disabled with a warning in that case.
-			[b]Note:[/b] This property is only read when the project starts. Changing it requires restarting the project.
-		</member>
 		<member name="rendering/gl_compatibility/driver" type="String" setter="" getter="" default="&quot;opengl3&quot;">
 			Sets the driver to be used by the renderer when using the Compatibility renderer. Editing this property has no effect in the default configuration, as first-party platforms each have platform-specific overrides. Use those overrides to configure the driver for each platform.
 			This can be overridden using the [code]--rendering-driver &lt;driver&gt;[/code] command line argument.

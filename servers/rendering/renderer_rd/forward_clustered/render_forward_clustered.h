@@ -46,15 +46,13 @@
 #include "servers/rendering/renderer_rd/effects/metal_fx.h"
 #endif
 
-#define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
-
 #define RB_TEX_SPECULAR SNAME("specular")
 #define RB_TEX_SPECULAR_MSAA SNAME("specular_msaa")
 #define RB_TEX_NORMAL_ROUGHNESS SNAME("normal_roughness")
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
-#define RB_TEX_OBJECT_ID SNAME("object_id")
+#define RB_TEX_RENDER_OBJECT_ID_MSAA SNAME("render_object_id_msaa")
 
 namespace RendererSceneRenderImplementation {
 
@@ -103,6 +101,7 @@ public:
 
 	public:
 		ClusterBuilderRD *cluster_builder = nullptr;
+		bool render_object_id_enabled = false;
 
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -144,7 +143,11 @@ public:
 		RID get_voxelgi(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI, p_layer, 0); }
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
-		void ensure_object_id();
+		void ensure_render_object_id();
+		bool has_render_object_id() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID); }
+		RID get_render_object_id() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID); }
+		RID get_render_object_id(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, p_layer, 0); }
+		RID get_render_object_id_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID_MSAA, p_layer, 0); }
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
@@ -158,7 +161,8 @@ public:
 		RID get_color_pass_fb(uint32_t p_color_pass_flags);
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
-		RID get_object_id_only_fb();
+		RID get_render_object_id_only_fb();
+		RID get_render_object_id_msaa_only_fb();
 		RID get_velocity_only_fb();
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
@@ -170,14 +174,13 @@ public:
 		static uint32_t get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
-		static RD::DataFormat get_object_id_format();
-		static uint32_t get_object_id_usage_bits(bool p_storage);
+		static RD::DataFormat get_render_object_id_format();
+		static uint32_t get_render_object_id_usage_bits(bool p_msaa, bool p_storage);
 	};
 
 private:
 	virtual void setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
-	bool object_id_mrt_enabled = false;
 	RID render_base_uniform_set;
 
 	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
@@ -234,7 +237,7 @@ private:
 		bool reverse_cull = false;
 		PassMode pass_mode = PASS_MODE_COLOR;
 		uint32_t color_pass_flags = 0;
-		bool object_id_mrt = false;
+		bool render_object_id = false;
 		bool no_gi = false;
 		uint32_t view_count = 1;
 		RID render_pass_uniform_set;
@@ -367,8 +370,6 @@ private:
 			float model_precision[4];
 			float prev_model_precision[4];
 #endif
-			uint32_t object_id;
-			uint32_t pad[3];
 
 			// These setters allow us to copy the data over with operation when using floats.
 			inline void set_lightmap_uv_scale(const Rect2 &p_rect) {
@@ -400,6 +401,12 @@ private:
 #endif
 			}
 
+			inline void set_render_object_id(uint32_t p_render_object_id) {
+				// Reuse the unused .w padding of compressed_aabb_position to avoid
+				// growing InstanceData for every Forward+ project.
+				memcpy(&compressed_aabb_position[3], &p_render_object_id, sizeof(uint32_t));
+			}
+
 			inline void set_uv_scale(const Vector4 &p_uv_scale) {
 #ifdef REAL_T_IS_DOUBLE
 				uv_scale[0] = p_uv_scale.x;
@@ -415,6 +422,11 @@ private:
 
 		static_assert(std::is_trivially_destructible_v<InstanceData>);
 		static_assert(std::is_trivially_constructible_v<InstanceData>);
+#ifdef REAL_T_IS_DOUBLE
+		static_assert(sizeof(InstanceData) == 224);
+#else
+		static_assert(sizeof(InstanceData) == 176);
+#endif
 
 		UBO ubo;
 
@@ -678,7 +690,7 @@ private:
 				uint32_t use_32_bit_shadows : 1;
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
-				uint32_t use_object_id : 1;
+				uint32_t use_render_object_id : 1;
 			};
 		};
 	};

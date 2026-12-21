@@ -108,6 +108,19 @@
 				Returns the applied 3D MSAA mode for this viewport.
 			</description>
 		</method>
+		<method name="get_render_object_id_layer">
+			<return type="RID" />
+			<param index="0" name="layer" type="int" />
+			<description>
+				Returns the specified layer from the render object ID texture. Returns an empty RID if no compositor effect requested the render object ID buffer.
+			</description>
+		</method>
+		<method name="get_render_object_id_texture" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the [code]R32_UINT[/code] render object ID texture. If multiview is used, this is a texture array with all views. Returns an empty RID if no compositor effect requested the render object ID buffer. See [member CompositorEffect.needs_render_object_id].
+			</description>
+		</method>
 		<method name="get_render_target" qualifiers="const">
 			<return type="RID" />
 			<description>
@@ -220,6 +233,12 @@
 			<return type="int" />
 			<description>
 				Returns the view count for the associated viewport.
+			</description>
+		</method>
+		<method name="has_render_object_id_texture" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if a compositor effect requested the render object ID buffer for this viewport.
 			</description>
 		</method>
 		<method name="has_texture" qualifiers="const">

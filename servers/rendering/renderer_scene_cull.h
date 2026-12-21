@@ -40,6 +40,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/instance_uniforms.h"
+#include "servers/rendering/render_object_id.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_method.h"
@@ -477,6 +478,7 @@ public:
 		AABB *custom_aabb = nullptr; // <Zylann> would using aabb directly with a bool be better?
 		float extra_margin;
 		ObjectID object_id;
+		uint32_t render_object_id = 0;
 
 		// sorting
 		float sorting_offset = 0.0;
@@ -1018,6 +1020,9 @@ public:
 	uint32_t thread_cull_threshold = 200;
 
 	mutable RID_Owner<Instance, true> instance_owner{ 65536, 4194304 };
+	RenderObjectIDAllocator render_object_id_allocator;
+
+	void _set_instance_object_id(Instance *p_instance, ObjectID p_object_id);
 
 	uint32_t geometry_instance_pair_mask = 0; // used in traditional forward, unnecessary on clustered
 
@@ -1033,6 +1038,8 @@ public:
 	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center);
 	virtual void instance_set_transform(RID p_instance, const Transform3D &p_transform);
 	virtual void instance_attach_object_instance_id(RID p_instance, ObjectID p_id);
+	virtual uint32_t instance_get_render_object_id(RID p_instance) const;
+	virtual ObjectID instance_get_object_instance_id_from_render_object_id(uint32_t p_render_object_id) const;
 	virtual void instance_set_blend_shape_weight(RID p_instance, int p_shape, float p_weight);
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);

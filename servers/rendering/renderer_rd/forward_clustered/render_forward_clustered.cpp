@@ -91,6 +91,17 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_voxelgi() 
 	}
 }
 
+void RenderForwardClustered::RenderBufferDataForwardClustered::set_render_object_id_enabled(bool p_enabled) {
+	if (render_object_id_enabled == p_enabled) {
+		return;
+	}
+	render_object_id_enabled = p_enabled;
+	if (!p_enabled && render_buffers) {
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID_MSAA);
+	}
+}
+
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_render_object_id() {
 	ERR_FAIL_NULL(render_buffers);
 
@@ -327,11 +338,7 @@ RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_ren
 }
 
 uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_usage_bits(bool p_msaa, bool p_storage) {
-	uint32_t usage_bits = RenderSceneBuffersRD::get_color_usage_bits(false, p_msaa, p_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
-	if (!p_msaa && p_storage) {
-		usage_bits |= RD::TEXTURE_USAGE_STORAGE_BIT;
-	}
-	return usage_bits;
+	return RenderSceneBuffersRD::get_color_usage_bits(false, p_msaa, p_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 }
 
 void RenderForwardClustered::setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) {
@@ -1977,10 +1984,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_motion_pass = rb_data.is_valid() && using_upscaling;
 	bool render_object_id = ce_needs_render_object_id && !is_reflection_probe && rb_data.is_valid();
 	if (rb_data.is_valid()) {
-		rb_data->render_object_id_enabled = render_object_id;
+		rb_data->set_render_object_id_enabled(render_object_id);
 	}
 	if (render_object_id) {
-		scene_shader.enable_render_object_id_shader_group();
 		global_pipeline_data_required.use_render_object_id = true;
 	}
 
@@ -2059,6 +2065,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// May have changed due to the above (light buffer enlarged, as an example).
 	_update_render_base_uniform_set();
 
+	if (render_object_id) {
+		scene_shader.enable_render_object_id_shader_group();
+	}
+
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
 	render_list[RENDER_LIST_MOTION].sort_by_key();
@@ -2131,6 +2141,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (using_sss || using_separate_specular || scene_state.used_lightmap || scene_state.lightmaps_used > 0 || using_voxelgi || global_surface_data.sss_used) {
 		scene_shader.enable_advanced_shader_group(p_render_data->scene_data->view_count > 1);
+	}
+
+	if (render_object_id) {
+		scene_shader.enable_render_object_id_shader_group();
 	}
 
 	// Update the global pipeline requirements with all the features found to be in use in this scene.

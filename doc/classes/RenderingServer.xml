@@ -1986,14 +1986,14 @@
 			<return type="int" />
 			<param index="0" name="render_object_id" type="int" />
 			<description>
-				Returns the Object ID associated with the given render object ID, or [code]0[/code] if the render object ID is not active or was allocated for an instance without an Object ID.
+				Returns the Object ID associated with the given render object ID, or [code]0[/code] if the render object ID is not active or was allocated for an instance without an Object ID. The mapping is invalidated when the render object ID is reused after its group is freed.
 			</description>
 		</method>
 		<method name="instance_get_render_object_id" qualifiers="const">
 			<return type="int" />
 			<param index="0" name="instance" type="RID" />
 			<description>
-				Returns the nonzero render object ID assigned to the given instance. Instances attached to the same Object ID share the same render object ID.
+				Returns the nonzero render object ID assigned to the given instance. Instances attached to the same Object ID share the same render object ID. Render object IDs are stable while any instance sharing their Object ID is alive, and may be reused after the last instance in the group is freed.
 			</description>
 		</method>
 		<method name="instance_set_base">

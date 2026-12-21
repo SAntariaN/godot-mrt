@@ -102,6 +102,7 @@ public:
 	public:
 		ClusterBuilderRD *cluster_builder = nullptr;
 		bool render_object_id_enabled = false;
+		void set_render_object_id_enabled(bool p_enabled);
 
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -144,8 +145,6 @@ public:
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
 		void ensure_render_object_id();
-		bool has_render_object_id() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID); }
-		RID get_render_object_id() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID); }
 		RID get_render_object_id(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, p_layer, 0); }
 		RID get_render_object_id_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID_MSAA, p_layer, 0); }
 
@@ -423,7 +422,7 @@ private:
 		static_assert(std::is_trivially_destructible_v<InstanceData>);
 		static_assert(std::is_trivially_constructible_v<InstanceData>);
 #ifdef REAL_T_IS_DOUBLE
-		static_assert(sizeof(InstanceData) == 224);
+		static_assert(sizeof(InstanceData) == 208);
 #else
 		static_assert(sizeof(InstanceData) == 176);
 #endif

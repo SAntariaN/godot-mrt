@@ -106,6 +106,18 @@ func _run() -> void:
 	_check(_pixel(data, SIZE / 2, SIZE / 2, size) == render_id, "center pixel should contain the mesh render object ID")
 	_check(_pixel(data, 0, 0, size) == 0, "background pixel should be zero")
 
+	# Disabling the request frees the texture and updates the accessors.
+	effect.needs_render_object_id = false
+	await _wait_frames(3)
+	data = await _readback(effect)
+	_check(not effect.has_texture, "render object ID texture should be freed when the request is disabled")
+	_check(data.is_empty(), "render object ID readback should be empty after the request is disabled")
+	effect.needs_render_object_id = true
+	await _wait_frames(3)
+	data = await _readback(effect)
+	_check(effect.has_texture, "render object ID texture should exist again after re-enabling the request")
+	_check(_pixel(data, SIZE / 2, SIZE / 2, size) == render_id, "re-enabled request should restore the render object ID")
+
 	# Instances sharing an ObjectID share the same render object ID.
 	var second_mesh := MeshInstance3D.new()
 	second_mesh.mesh = BoxMesh.new()
@@ -132,6 +144,14 @@ func _run() -> void:
 	await _wait_frames(3)
 	data = await _readback(effect)
 	_check(_pixel(data, SIZE / 2, SIZE / 2, size) == render_id, "MSAA should resolve the render object ID")
+
+	# MSAA resolves before POST_OPAQUE as well.
+	var post_opaque_effect := _make_effect(CompositorEffect.EFFECT_CALLBACK_TYPE_POST_OPAQUE, true)
+	compositor.compositor_effects = [post_opaque_effect]
+	await _wait_frames(3)
+	data = await _readback(post_opaque_effect)
+	_check(_pixel(data, SIZE / 2, SIZE / 2, size) == render_id, "MSAA should resolve the render object ID before POST_OPAQUE")
+	compositor.compositor_effects = [effect]
 	viewport.msaa_3d = Viewport.MSAA_DISABLED
 	await _wait_frames(2)
 

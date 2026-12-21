@@ -692,7 +692,15 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			bool multiview_group = i & SHADER_COLOR_PASS_FLAG_MULTIVIEW;
 			bool render_object_id_group = i & SHADER_COLOR_PASS_FLAG_RENDER_OBJECT_ID;
 			if (render_object_id_group) {
-				group = SHADER_GROUP_RENDER_OBJECT_ID;
+				if (advanced_group && multiview_group) {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED_MULTIVIEW;
+				} else if (advanced_group) {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED;
+				} else if (multiview_group) {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_MULTIVIEW;
+				} else {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_BASE;
+				}
 			} else if (advanced_group && multiview_group) {
 				group = SHADER_GROUP_ADVANCED_MULTIVIEW;
 			} else if (advanced_group) {
@@ -1074,7 +1082,16 @@ bool SceneShaderForwardClustered::is_advanced_shader_group_enabled(bool p_multiv
 }
 
 void SceneShaderForwardClustered::enable_render_object_id_shader_group() {
-	shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID);
+	shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_BASE);
+	if (shader.is_group_enabled(SHADER_GROUP_ADVANCED)) {
+		shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED);
+	}
+	if (shader.is_group_enabled(SHADER_GROUP_MULTIVIEW)) {
+		shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_MULTIVIEW);
+	}
+	if (shader.is_group_enabled(SHADER_GROUP_ADVANCED_MULTIVIEW)) {
+		shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED_MULTIVIEW);
+	}
 }
 
 uint32_t SceneShaderForwardClustered::get_pipeline_compilations(RSE::PipelineSource p_source) {

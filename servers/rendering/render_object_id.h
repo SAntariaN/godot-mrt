@@ -36,8 +36,9 @@
 
 // Allocates nonzero, 32-bit IDs for the renderer's object ID attachment.
 // Instances that share an ObjectID share the same render object ID while any
-// of them is alive. IDs may be reused after the last instance using them is
-// freed, so they are only stable for the lifetime of the group.
+// of them is alive. IDs may be reused immediately after the last instance
+// using them is freed, so reverse lookups are only valid for the lifetime of
+// the group.
 class RenderObjectIDAllocator {
 	struct Entry {
 		ObjectID object_id;

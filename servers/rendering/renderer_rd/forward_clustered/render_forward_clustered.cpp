@@ -94,11 +94,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_object_id(
 	ERR_FAIL_NULL(render_buffers);
 
 	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID)) {
-		bool msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID, get_object_id_format(), get_object_id_usage_bits(msaa, false, render_buffers->get_can_be_storage()));
-		if (msaa) {
-			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID_MSAA, get_object_id_format(), get_object_id_usage_bits(false, msaa, render_buffers->get_can_be_storage()), render_buffers->get_texture_samples());
-		}
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID, get_object_id_format(), get_object_id_usage_bits(render_buffers->get_can_be_storage()));
 	}
 }
 
@@ -216,9 +212,9 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 
 	RID depth = use_msaa ? render_buffers->get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA) : render_buffers->get_depth_texture();
 
-	if (RenderForwardClustered::get_singleton()->is_object_id_mrt_enabled()) {
+	if (RenderForwardClustered::get_singleton()->object_id_mrt_enabled && render_buffers->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED) {
 		ensure_object_id();
-		RID object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_OBJECT_ID_MSAA : RB_TEX_OBJECT_ID);
+		RID object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID);
 
 		if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
 			RID vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
@@ -276,6 +272,12 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_specular_only_
 	return FramebufferCacheRD::get_singleton()->get_cache_multiview(render_buffers->get_view_count(), specular);
 }
 
+RID RenderForwardClustered::RenderBufferDataForwardClustered::get_object_id_only_fb() {
+	RID object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID);
+
+	return FramebufferCacheRD::get_singleton()->get_cache_multiview(render_buffers->get_view_count(), object_id);
+}
+
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_velocity_only_fb() {
 	bool use_msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
 
@@ -312,8 +314,8 @@ RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_obj
 	return RD::DATA_FORMAT_R32_UINT;
 }
 
-uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_object_id_usage_bits(bool p_resolve, bool p_msaa, bool p_storage) {
-	return RenderSceneBuffersRD::get_color_usage_bits(p_resolve, p_msaa, p_storage);
+uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_object_id_usage_bits(bool p_storage) {
+	return RenderSceneBuffersRD::get_color_usage_bits(false, false, p_storage);
 }
 
 void RenderForwardClustered::setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) {
@@ -876,7 +878,7 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
 		GeometryInstanceForwardClustered *inst = surface->owner;
 
-		SceneState::InstanceData instance_data;
+		SceneState::InstanceData instance_data = {};
 
 		if (likely(inst->store_transform_cache)) {
 			RendererRD::MaterialStorage::store_transform_transposed_3x4(inst->transform, instance_data.transform);
@@ -1956,7 +1958,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
 	bool using_ssil = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssil_enabled(p_render_data->environment);
 	bool using_motion_pass = rb_data.is_valid() && using_upscaling;
-	bool render_object_id = object_id_mrt_enabled && !is_reflection_probe;
+	bool render_object_id = object_id_mrt_enabled && !is_reflection_probe && rb.is_valid() && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED;
+	if (object_id_mrt_enabled && !is_reflection_probe && rb.is_valid() && rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
+		WARN_PRINT_ONCE("The rendering/forward_plus/object_id_mrt project setting is not supported when 3D MSAA is enabled. Disable 3D MSAA or the project setting.");
+	}
 
 	if (is_reflection_probe) {
 		uint32_t resolution = light_storage->reflection_probe_instance_get_resolution(p_render_data->reflection_probe);
@@ -2334,6 +2339,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		bool render_motion_pass = !render_list[RENDER_LIST_MOTION].elements.is_empty();
 
 		{
+			if (render_object_id && load_color) {
+				Vector<Color> object_id_clear;
+				object_id_clear.push_back(Color(0, 0, 0, 0));
+				RD::get_singleton()->draw_list_begin(rb_data->get_object_id_only_fb(), RD::DRAW_CLEAR_ALL, object_id_clear);
+				RD::get_singleton()->draw_list_end();
+			}
+
 			Vector<Color> c;
 			if (!load_color) {
 				if (using_separate_specular || rb_data.is_valid()) {
@@ -2587,11 +2599,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RENDER_TIMESTAMP("Resolve Velocity Buffer");
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				RD::get_singleton()->texture_resolve_multisample(rb->get_velocity_buffer(true, v), rb->get_velocity_buffer(false, v));
-			}
-		}
-		if (render_object_id && rb_data->has_object_id()) {
-			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-				RD::get_singleton()->texture_resolve_multisample(rb_data->get_object_id_msaa(v), rb_data->get_object_id(v));
 			}
 		}
 
@@ -4334,7 +4341,7 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	global_pipeline_data_required.use_16_bit_shadows = directional_shadow_16_bits || positional_shadow_16_bits;
 	global_pipeline_data_required.use_32_bit_shadows = !directional_shadow_16_bits || !positional_shadow_16_bits;
 	global_pipeline_data_required.texture_samples = RenderSceneBuffersRD::msaa_to_samples(RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::ViewportMSAA(msaa_3d_mode), _render_buffers_can_be_storage()));
-	global_pipeline_data_required.use_object_id = object_id_mrt_enabled;
+	global_pipeline_data_required.use_object_id = object_id_mrt_enabled && msaa_3d_mode == RSE::VIEWPORT_MSAA_DISABLED;
 }
 
 void RenderForwardClustered::_update_global_pipeline_data_requirements_from_light_storage() {
@@ -4734,7 +4741,7 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 
 	if (p_object_id) {
 		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_object_id_format();
-		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_object_id_usage_bits(false, multisampling, p_can_be_storage);
+		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_object_id_usage_bits(p_can_be_storage);
 		attachments.push_back(attachment);
 	}
 
@@ -5358,7 +5365,7 @@ RenderForwardClustered::RenderForwardClustered() {
 		}
 #endif
 
-		scene_shader.init(defines);
+		scene_shader.init(defines, object_id_mrt_enabled);
 	}
 
 	/* shadow sampler */

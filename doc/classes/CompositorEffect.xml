@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		This resource defines a custom rendering effect that can be applied to [Viewport]s through the viewports' [Environment]. You can implement a callback that is called during rendering at a given stage of the rendering pipeline and allows you to insert additional passes. Note that this callback happens on the rendering thread. CompositorEffect is an abstract base class and must be extended to implement specific rendering logic.
+		[b]Note:[/b] When [member ProjectSettings.rendering/forward_plus/object_id_mrt] is enabled, the Forward+ object ID buffer can be accessed in [method _render_callback] with [code]render_scene_buffers.get_texture("forward_clustered", "object_id")[/code].
 	</description>
 	<tutorials>
 		<link title="The Compositor">$DOCS_URL/tutorials/rendering/compositor.html</link>

@@ -55,7 +55,6 @@
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
 #define RB_TEX_OBJECT_ID SNAME("object_id")
-#define RB_TEX_OBJECT_ID_MSAA SNAME("object_id_msaa")
 
 namespace RendererSceneRenderImplementation {
 
@@ -90,8 +89,6 @@ class RenderForwardClustered : public RendererSceneRenderRD {
 	SceneShaderForwardClustered scene_shader;
 
 public:
-	bool is_object_id_mrt_enabled() const { return object_id_mrt_enabled; }
-
 	/* Framebuffer */
 
 	class RenderBufferDataForwardClustered : public RenderBufferCustomDataRD {
@@ -148,10 +145,6 @@ public:
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
 		void ensure_object_id();
-		bool has_object_id() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID); }
-		RID get_object_id() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID); }
-		RID get_object_id(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID, p_layer, 0); }
-		RID get_object_id_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_OBJECT_ID_MSAA, p_layer, 0); }
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
@@ -165,6 +158,7 @@ public:
 		RID get_color_pass_fb(uint32_t p_color_pass_flags);
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
+		RID get_object_id_only_fb();
 		RID get_velocity_only_fb();
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
@@ -177,7 +171,7 @@ public:
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_object_id_format();
-		static uint32_t get_object_id_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+		static uint32_t get_object_id_usage_bits(bool p_storage);
 	};
 
 private:

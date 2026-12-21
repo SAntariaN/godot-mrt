@@ -646,7 +646,7 @@ SceneShaderForwardClustered::~SceneShaderForwardClustered() {
 	material_storage->material_free(debug_shadow_splits_material);
 }
 
-void SceneShaderForwardClustered::init(const String p_defines) {
+void SceneShaderForwardClustered::init(const String p_defines, bool p_object_id_mrt) {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
 	emulate_point_size = !RD::get_singleton()->has_feature(RD::SUPPORTS_POINT_SIZE);
@@ -675,7 +675,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			"\n#define USE_MULTIVIEW\n", // SHADER_COLOR_PASS_FLAG_MULTIVIEW
 			"\n#define MOTION_VECTORS\n", // SHADER_COLOR_PASS_FLAG_MOTION_VECTORS
 		};
-		if (GLOBAL_GET("rendering/forward_plus/object_id_mrt")) {
+		if (p_object_id_mrt) {
 			color_pass_flags.push_back("\n#define USE_OBJECT_ID_MRT\n"); // SHADER_COLOR_PASS_FLAG_OBJECT_ID
 		}
 

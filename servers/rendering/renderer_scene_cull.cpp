@@ -558,6 +558,13 @@ void RendererSceneCull::scenario_add_viewport_visibility_mask(RID p_scenario, RI
 
 /* INSTANCING API */
 
+static uint32_t _object_id_to_mrt_id(ObjectID p_id) {
+	// The object ID MRT attachment stores 32 bits. Keep the low bits of the
+	// 64-bit ObjectID, which are stable while the object is alive. This value
+	// must not be used for ObjectDB lookups or across object reuse.
+	return uint32_t(uint64_t(p_id));
+}
+
 void RendererSceneCull::_instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies) const {
 	if (p_update_aabb) {
 		p_instance->update_aabb = true;
@@ -764,7 +771,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				geom->geometry_instance->set_surface_materials(instance->materials);
 				geom->geometry_instance->set_transform(instance->transform, instance->aabb, instance->transformed_aabb);
 				geom->geometry_instance->set_layer_mask(instance->layer_mask);
-				geom->geometry_instance->set_object_id(uint32_t(uint64_t(instance->object_id)));
+				geom->geometry_instance->set_object_id(_object_id_to_mrt_id(instance->object_id));
 				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
 				geom->geometry_instance->set_lod_bias(instance->lod_bias);
 				geom->geometry_instance->set_transparency(instance->transparency);
@@ -1047,7 +1054,7 @@ void RendererSceneCull::instance_attach_object_instance_id(RID p_instance, Objec
 	if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
 		if (geom->geometry_instance) {
-			geom->geometry_instance->set_object_id(uint32_t(uint64_t(p_id)));
+			geom->geometry_instance->set_object_id(_object_id_to_mrt_id(p_id));
 		}
 	}
 }

@@ -33,8 +33,20 @@
 TEST_FORCE_LINK(test_render_object_id)
 
 #include "servers/rendering/render_object_id.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_object_data_table.h"
+#include "servers/rendering/renderer_scene_cull.h"
+#include "servers/rendering/rendering_server.h"
 
 namespace TestRenderObjectID {
+
+static RID _create_test_mesh() {
+	return RenderingServer::get_singleton()->mesh_create();
+}
+
+static void _clear_instance_data(RID p_instance) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->instance_set_base(p_instance, RID());
+}
 
 TEST_CASE("[RenderObjectIDAllocator] IDs are nonzero and unique") {
 	RenderObjectIDAllocator allocator;
@@ -99,6 +111,268 @@ TEST_CASE("[RenderObjectIDAllocator] Released IDs are reused and zero is reserve
 	allocator.release(reused_id);
 	allocator.release(reused_id);
 	CHECK(allocator.get_group_count() == 0);
+}
+
+TEST_CASE("[RenderObjectIDAllocator] High-water mark is monotonic") {
+	RenderObjectIDAllocator allocator;
+	CHECK(allocator.get_id_high_water() == 0);
+
+	uint32_t first = allocator.acquire();
+	uint32_t second = allocator.acquire();
+	CHECK(first != 0);
+	CHECK(second != 0);
+	CHECK(allocator.get_id_high_water() == MAX(first, second));
+
+	uint32_t highest = MAX(first, second);
+	allocator.release(highest);
+	CHECK(allocator.get_id_high_water() == highest);
+
+	uint32_t reused = allocator.acquire();
+	CHECK(reused == highest);
+	CHECK(allocator.get_id_high_water() == highest);
+}
+
+TEST_CASE("[RenderObjectIDAllocator] Null ObjectID groups use group count transitions") {
+	RenderObjectIDAllocator allocator;
+
+	uint32_t first = allocator.acquire();
+	CHECK(allocator.get_group_count() == 1);
+	uint32_t second = allocator.acquire();
+	CHECK(first != second);
+	CHECK(allocator.get_group_count() == 2);
+	CHECK(allocator.get_object_id(first).is_null());
+
+	allocator.release(first);
+	CHECK(allocator.get_group_count() == 1);
+	allocator.release(second);
+	CHECK(allocator.get_group_count() == 0);
+}
+
+TEST_CASE("[RenderObjectDataTable] Capacity helper exact boundaries") {
+	CHECK(RenderObjectDataTable::capacity_for_limit(0) == 0);
+	CHECK(RenderObjectDataTable::capacity_for_limit(1) == 1);
+	CHECK(RenderObjectDataTable::capacity_for_limit(2) == 2);
+	CHECK(RenderObjectDataTable::capacity_for_limit(3) == 4);
+	CHECK(RenderObjectDataTable::capacity_for_limit(4) == 4);
+	CHECK(RenderObjectDataTable::capacity_for_limit(5) == 8);
+	CHECK(RenderObjectDataTable::capacity_for_limit(134217728u) == 134217728u);
+	CHECK(RenderObjectDataTable::capacity_for_limit(134217729u) == 0);
+	CHECK(RenderObjectDataTable::capacity_for_limit(UINT32_MAX) == 0);
+}
+
+TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
+	RenderObjectDataTable table;
+	CHECK(table.upload_call_count == 0);
+	CHECK(table.uploaded_bytes == 0);
+	CHECK(table.get_shadow_size() == 0);
+	CHECK_FALSE(table.has_dirty());
+
+	table.grow_to_limit(16);
+	CHECK(table.get_shadow_size() == 0);
+
+	table.mark_changed(3, Vector4i(1, 2, 3, 4), true);
+	CHECK(table.hook_received);
+	CHECK(table.get_shadow_size() == 4);
+	CHECK(table.get_record(0) == Vector4i());
+	CHECK(table.get_record(2) == Vector4i());
+	CHECK(table.get_record(3) == Vector4i(1, 2, 3, 4));
+	CHECK(table.has_dirty());
+	CHECK(table.get_dirty_min() == 3);
+	CHECK(table.get_dirty_max() == 3);
+
+	uint32_t first = 0;
+	uint32_t count = 0;
+	CHECK(table.get_next_dirty_upload(first, count));
+	CHECK(first == 3);
+	CHECK(count == 1);
+	table.finish_dirty_upload(true, count);
+	CHECK(table.upload_call_count == 1);
+	CHECK(table.uploaded_bytes == 16);
+	CHECK_FALSE(table.has_dirty());
+
+	table.mark_changed(1, Vector4i(9, 0, 0, 0), true);
+	table.mark_changed(6, Vector4i(0, 8, 0, 0), true);
+	CHECK(table.get_shadow_size() == 7);
+	CHECK(table.get_record(4) == Vector4i());
+	CHECK(table.get_shadow_size() == 7);
+	CHECK(table.get_next_dirty_upload(first, count));
+	CHECK(first == 1);
+	CHECK(count == 6);
+
+	table.finish_dirty_upload(false, count);
+	CHECK(table.upload_call_count == 1);
+	CHECK(table.uploaded_bytes == 16);
+	CHECK(table.has_dirty());
+
+	table.grow_to_limit(10);
+	CHECK(table.get_shadow_size() == 10);
+	CHECK(table.get_record(6) == Vector4i(0, 8, 0, 0));
+	CHECK(table.get_record(9) == Vector4i());
+
+	CHECK(table.get_full_upload_range(10, first, count));
+	CHECK(first == 1);
+	CHECK(count == 6);
+	table.finish_full_upload(false, count);
+	CHECK(table.upload_call_count == 1);
+	CHECK(table.uploaded_bytes == 16);
+	CHECK(table.has_dirty());
+
+	table.finish_full_upload(true, count);
+	CHECK(table.upload_call_count == 2);
+	CHECK(table.uploaded_bytes == 16 + 6 * 16);
+	CHECK_FALSE(table.has_dirty());
+
+	table.mark_changed(3, Vector4i(), true);
+	CHECK(table.get_record(3) == Vector4i());
+	CHECK(table.has_dirty());
+	table.mark_changed(1, Vector4i(), true);
+	table.mark_changed(6, Vector4i(), false);
+	CHECK(table.get_record(6) == Vector4i());
+	CHECK_FALSE(table.get_full_upload_range(10, first, count));
+}
+
+TEST_CASE("[RendererSceneCull] Render object data pending, grouping, and release rules") {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	REQUIRE(rs != nullptr);
+
+	RID mesh = _create_test_mesh();
+
+	// Pending data before base assignment seeds the group created by that instance.
+	RID instance = rs->instance_create();
+	CHECK(rs->instance_get_render_object_id(instance) == 0);
+	CHECK(rs->instance_get_render_object_data(instance) == Vector4i());
+	rs->instance_set_render_object_data(instance, Vector4i(5, 6, 7, 8));
+	CHECK(rs->instance_get_render_object_data(instance) == Vector4i(5, 6, 7, 8));
+
+	rs->instance_set_base(instance, mesh);
+	uint32_t first_id = rs->instance_get_render_object_id(instance);
+	CHECK(first_id != 0);
+	CHECK(rs->instance_get_render_object_data(instance) == Vector4i(5, 6, 7, 8));
+
+	// Non-geometry instance with the same attached ObjectID cannot update the group.
+	ObjectID shared_object(uint64_t(0x1001));
+	rs->instance_attach_object_instance_id(instance, shared_object);
+	CHECK(rs->instance_get_render_object_id(instance) != 0);
+	RID non_geometry = rs->instance_create();
+	rs->instance_attach_object_instance_id(non_geometry, shared_object);
+	CHECK(rs->instance_get_render_object_id(non_geometry) == 0);
+	rs->instance_set_render_object_data(non_geometry, Vector4i(9, 9, 9, 9));
+	CHECK(rs->instance_get_render_object_data(non_geometry) == Vector4i(9, 9, 9, 9));
+	CHECK(rs->instance_get_render_object_data(instance) == Vector4i(5, 6, 7, 8));
+
+	// Group sharing and last-write-wins, with pending caches kept per instance.
+	RID second = rs->instance_create();
+	rs->instance_attach_object_instance_id(second, shared_object);
+	rs->instance_set_base(second, mesh);
+	CHECK(rs->instance_get_render_object_id(second) == rs->instance_get_render_object_id(instance));
+	rs->instance_set_render_object_data(second, Vector4i(1, 2, 3, 4));
+	CHECK(rs->instance_get_render_object_data(instance) == Vector4i(1, 2, 3, 4));
+	rs->instance_set_render_object_data(instance, Vector4i(5, 6, 7, 8));
+	CHECK(rs->instance_get_render_object_data(second) == Vector4i(5, 6, 7, 8));
+
+	// Removing one member keeps the shared record; removing the last clears it.
+	_clear_instance_data(second);
+	CHECK(rs->instance_get_render_object_data(instance) == Vector4i(5, 6, 7, 8));
+	rs->instance_set_base(second, mesh);
+	CHECK(rs->instance_get_render_object_data(second) == Vector4i(5, 6, 7, 8));
+
+	_clear_instance_data(instance);
+	CHECK(rs->instance_get_render_object_data(second) == Vector4i(5, 6, 7, 8));
+	_clear_instance_data(second);
+	CHECK(rs->instance_get_render_object_data(second) == Vector4i(1, 2, 3, 4));
+
+	// Re-adding uses this instance's pending value (the last value it wrote).
+	rs->instance_set_base(second, mesh);
+	uint32_t recreated_id = rs->instance_get_render_object_id(second);
+	CHECK(recreated_id != 0);
+	CHECK(rs->instance_get_render_object_data(second) == Vector4i(1, 2, 3, 4));
+	_clear_instance_data(second);
+
+	// Reused ID starts from zero when the acquiring instance has no pending data.
+	uint32_t released_id = recreated_id;
+	rs->instance_set_base(instance, mesh);
+	CHECK(rs->instance_get_render_object_id(instance) == released_id);
+	rs->instance_set_render_object_data(instance, Vector4i(4, 4, 4, 4));
+	_clear_instance_data(instance);
+	RID fresh = rs->instance_create();
+	rs->instance_set_base(fresh, mesh);
+	CHECK(rs->instance_get_render_object_id(fresh) == released_id);
+	CHECK(rs->instance_get_render_object_data(fresh) == Vector4i());
+	_clear_instance_data(fresh);
+
+	// Active ObjectID reassignment joins an existing group without applying pending data,
+	// then splitting off seeds a new group from the moving instance's pending cache.
+	RID group_a = rs->instance_create();
+	RID group_b = rs->instance_create();
+	ObjectID object_a(uint64_t(0x2001));
+	ObjectID object_b(uint64_t(0x2002));
+	ObjectID object_c(uint64_t(0x2003));
+	rs->instance_attach_object_instance_id(group_a, object_a);
+	rs->instance_set_base(group_a, mesh);
+	rs->instance_attach_object_instance_id(group_b, object_b);
+	rs->instance_set_base(group_b, mesh);
+	rs->instance_set_render_object_data(group_a, Vector4i(11, 0, 0, 0));
+	rs->instance_set_render_object_data(group_b, Vector4i(22, 0, 0, 0));
+	CHECK(rs->instance_get_render_object_id(group_a) != rs->instance_get_render_object_id(group_b));
+
+	rs->instance_attach_object_instance_id(group_b, object_a);
+	CHECK(rs->instance_get_render_object_id(group_b) == rs->instance_get_render_object_id(group_a));
+	CHECK(rs->instance_get_render_object_data(group_b) == Vector4i(11, 0, 0, 0));
+
+	rs->instance_attach_object_instance_id(group_b, object_c);
+	CHECK(rs->instance_get_render_object_id(group_b) != rs->instance_get_render_object_id(group_a));
+	CHECK(rs->instance_get_render_object_data(group_a) == Vector4i(11, 0, 0, 0));
+	CHECK(rs->instance_get_render_object_data(group_b) == Vector4i(22, 0, 0, 0));
+
+	// Live null-ObjectID groups remain independent.
+	RID standalone = rs->instance_create();
+	rs->instance_set_base(standalone, mesh);
+	uint32_t standalone_id = rs->instance_get_render_object_id(standalone);
+	CHECK(standalone_id != 0);
+	rs->instance_set_render_object_data(standalone, Vector4i(31, 32, 33, 34));
+	CHECK(rs->instance_get_render_object_data(standalone) == Vector4i(31, 32, 33, 34));
+
+	rs->free_rid(standalone);
+	rs->free_rid(group_b);
+	rs->free_rid(group_a);
+	rs->free_rid(fresh);
+	rs->free_rid(second);
+	rs->free_rid(non_geometry);
+	rs->free_rid(instance);
+	rs->free_rid(mesh);
+}
+
+TEST_CASE("[RendererSceneCull] Freeing an instance clears active and pending data") {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	REQUIRE(rs != nullptr);
+	RendererSceneCull *cull = RendererSceneCull::singleton;
+	REQUIRE(cull != nullptr);
+
+	RID mesh = _create_test_mesh();
+	RID geometry = rs->instance_create();
+	rs->instance_set_base(geometry, mesh);
+	rs->instance_set_render_object_data(geometry, Vector4i(1, 2, 3, 4));
+	uint32_t id = rs->instance_get_render_object_id(geometry);
+	CHECK(id != 0);
+	CHECK(cull->render_object_data_records.has(id));
+	CHECK(cull->render_object_data_pending.has(geometry));
+
+	rs->free_rid(geometry);
+	CHECK_FALSE(cull->render_object_data_records.has(id));
+	CHECK_FALSE(cull->render_object_data_pending.has(geometry));
+
+	RID non_geometry = rs->instance_create();
+	rs->instance_set_render_object_data(non_geometry, Vector4i(5, 6, 7, 8));
+	CHECK(cull->render_object_data_pending.has(non_geometry));
+	rs->free_rid(non_geometry);
+	CHECK_FALSE(cull->render_object_data_pending.has(non_geometry));
+
+	ERR_PRINT_OFF;
+	rs->instance_set_render_object_data(RID(), Vector4i(1, 2, 3, 4));
+	CHECK(rs->instance_get_render_object_data(RID()) == Vector4i());
+	ERR_PRINT_ON;
+
+	rs->free_rid(mesh);
 }
 
 } // namespace TestRenderObjectID

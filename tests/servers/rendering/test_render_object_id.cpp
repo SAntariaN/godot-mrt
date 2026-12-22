@@ -159,6 +159,22 @@ TEST_CASE("[RenderObjectDataTable] Capacity helper exact boundaries") {
 	CHECK(RenderObjectDataTable::capacity_for_limit(134217728u) == 134217728u);
 	CHECK(RenderObjectDataTable::capacity_for_limit(134217729u) == 0);
 	CHECK(RenderObjectDataTable::capacity_for_limit(UINT32_MAX) == 0);
+	CHECK(RenderObjectDataTable::MAX_RECORDS == 134217728u);
+	CHECK(RenderObjectDataTable::capacity_for_limit(RenderObjectDataTable::MAX_RECORDS) == RenderObjectDataTable::MAX_RECORDS);
+	CHECK(RenderObjectDataTable::supported_shadow_limit(RenderObjectDataTable::MAX_RECORDS) == RenderObjectDataTable::MAX_RECORDS);
+	CHECK(RenderObjectDataTable::supported_shadow_limit(RenderObjectDataTable::MAX_RECORDS + 1) == 0);
+	CHECK(RenderObjectDataTable::supported_shadow_limit(UINT32_MAX) == 0);
+
+	// The boundary itself is accepted (without allocating a 2 GiB test vector),
+	// while larger limits are rejected before grow_to_limit can resize.
+	RenderObjectDataTable growth_table;
+	growth_table.hook_received = true;
+	growth_table.grow_to_limit(RenderObjectDataTable::MAX_RECORDS + 1);
+	CHECK(growth_table.get_shadow_size() == 0);
+	growth_table.grow_to_limit(UINT32_MAX);
+	CHECK(growth_table.get_shadow_size() == 0);
+	growth_table.grow_to_limit(4);
+	CHECK(growth_table.get_shadow_size() == 4);
 
 	// High-water off-by-one boundaries and limit overflow.
 	CHECK(RendererSceneCull::render_object_id_limit_for_high_water(0) == 1);
@@ -198,12 +214,12 @@ TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
 	CHECK(first == 3);
 	CHECK(count == 1);
 	table.finish_upload(true, count);
-	CHECK(table.upload_call_count == 1);
-	CHECK(table.uploaded_bytes == 16);
+	CHECK(table.get_upload_call_count() == 1);
+	CHECK(table.get_uploaded_bytes() == 16);
 	CHECK_FALSE(table.has_dirty());
 	CHECK_FALSE(table.get_next_dirty_upload(first, count));
-	CHECK(table.upload_call_count == 1);
-	CHECK(table.uploaded_bytes == 16);
+	CHECK(table.get_upload_call_count() == 1);
+	CHECK(table.get_uploaded_bytes() == 16);
 
 	table.mark_changed(1, Vector4i(9, 0, 0, 0), true);
 	table.mark_changed(6, Vector4i(0, 8, 0, 0), true);
@@ -214,8 +230,8 @@ TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
 	CHECK(count == 6);
 
 	table.finish_upload(false, count);
-	CHECK(table.upload_call_count == 1);
-	CHECK(table.uploaded_bytes == 16);
+	CHECK(table.get_upload_call_count() == 1);
+	CHECK(table.get_uploaded_bytes() == 16);
 	CHECK(table.has_dirty());
 
 	table.grow_to_limit(10);
@@ -227,13 +243,13 @@ TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
 	CHECK(first == 1);
 	CHECK(count == 6);
 	table.finish_upload(false, count);
-	CHECK(table.upload_call_count == 1);
-	CHECK(table.uploaded_bytes == 16);
+	CHECK(table.get_upload_call_count() == 1);
+	CHECK(table.get_uploaded_bytes() == 16);
 	CHECK(table.has_dirty());
 
 	table.finish_upload(true, count);
-	CHECK(table.upload_call_count == 2);
-	CHECK(table.uploaded_bytes == 16 + 6 * 16);
+	CHECK(table.get_upload_call_count() == 2);
+	CHECK(table.get_uploaded_bytes() == 16 + 6 * 16);
 	CHECK_FALSE(table.has_dirty());
 
 	table.mark_changed(3, Vector4i(), true);
@@ -264,18 +280,19 @@ TEST_CASE("[RenderObjectDataTable] Deferred callback changes and frame upload ga
 	CHECK_FALSE(table.has_deferred_dirty());
 	CHECK(gate.can_upload(10));
 	CHECK_FALSE(gate.is_failed(10));
-	table.finish_upload(true, 1);
-	gate.record_attempt(10, true);
-	CHECK(table.upload_call_count == 1);
-	CHECK(table.uploaded_bytes == 16);
+	CHECK(complete_render_object_data_upload(table, gate, 10, 1, true));
+	CHECK(table.get_upload_call_count() == 1);
+	CHECK(table.get_uploaded_bytes() == 16);
 
 	// Unchanged frame 11 does no upload and keeps exact counters.
+	uint32_t first = 0;
+	uint32_t count = 0;
 	CHECK_FALSE(table.has_dirty());
-	CHECK_FALSE(table.get_next_dirty_upload(table.dirty_min, table.dirty_max));
+	CHECK_FALSE(table.get_next_dirty_upload(first, count));
 	CHECK(gate.can_upload(11));
 	gate.record_attempt(11, true);
-	CHECK(table.upload_call_count == 1);
-	CHECK(table.uploaded_bytes == 16);
+	CHECK(table.get_upload_call_count() == 1);
+	CHECK(table.get_uploaded_bytes() == 16);
 
 	// Callback changes in frame 11 stay deferred even if another viewport renders.
 	table.mark_changed(2, Vector4i(20, 0, 0, 0), true, true, 11);
@@ -292,43 +309,114 @@ TEST_CASE("[RenderObjectDataTable] Deferred callback changes and frame upload ga
 	CHECK(table.has_dirty());
 	CHECK(table.get_record(2) == Vector4i(20, 0, 0, 0));
 	CHECK(gate.can_upload(12));
-	uint32_t first = 0;
-	uint32_t count = 0;
 	CHECK(table.get_next_dirty_upload(first, count));
 	CHECK(first == 2);
 	CHECK(count == 1);
 
-	// Failed upload retains dirty data, hides the view, and retries on a later frame.
-	RenderObjectDataViewState view_state;
-	view_state.set(RID::from_uint64(1), 8, true);
-	CHECK(view_state.has_buffer());
-	gate.record_attempt(12, false);
-	table.finish_upload(false, count);
+	// The dummy --test renderer has no RenderingDevice, so GPU create/clear/upload
+	// failures cannot be injected directly. These helpers are the exact decision
+	// functions called by RenderForwardClustered::_update_render_object_data().
+	CHECK_FALSE(complete_render_object_data_upload(table, gate, 12, count, false));
 	CHECK(table.has_dirty());
 	CHECK(gate.is_failed(12));
 	CHECK_FALSE(gate.can_upload(12));
+	CHECK(table.get_upload_call_count() == 1);
+	CHECK(table.get_uploaded_bytes() == 16);
+	RenderObjectDataViewState view_state;
+	view_state.set(RID::from_uint64(1), 8, true);
 	view_state.set(RID(), 0, false);
 	CHECK_FALSE(view_state.has_buffer());
 	CHECK_FALSE(view_state.get_buffer().is_valid());
 	CHECK(view_state.get_record_count() == 0);
-	CHECK(table.upload_call_count == 1);
-	CHECK(table.uploaded_bytes == 16);
 
 	CHECK_FALSE(gate.is_failed(13));
 	CHECK(gate.can_upload(13));
 	CHECK(table.get_next_dirty_upload(first, count));
-	table.finish_upload(true, count);
-	gate.record_attempt(13, true);
+	CHECK(complete_render_object_data_upload(table, gate, 13, count, true));
 	CHECK_FALSE(table.has_dirty());
-	CHECK(table.upload_call_count == 2);
-	CHECK(table.uploaded_bytes == 16 + 16);
+	CHECK(table.get_upload_call_count() == 2);
+	CHECK(table.get_uploaded_bytes() == 16 + 16);
+
+	// Allocation/capacity failure marks the frame failed until the next frame.
+	RenderObjectDataUploadGate failure_gate;
+	fail_render_object_data_frame(failure_gate, 20);
+	CHECK(failure_gate.is_failed(20));
+	CHECK_FALSE(failure_gate.can_upload(20));
+	CHECK_FALSE(failure_gate.is_failed(21));
+	CHECK(failure_gate.can_upload(21));
 
 	// Unrequested frames never upload even with pending deferred work.
 	table.mark_changed(2, Vector4i(30, 0, 0, 0), true, true, 14);
 	table.promote_deferred_dirty(15);
 	CHECK(table.has_dirty());
-	CHECK(table.upload_call_count == 2);
-	CHECK(table.uploaded_bytes == 32);
+	CHECK(table.get_upload_call_count() == 2);
+	CHECK(table.get_uploaded_bytes() == 32);
+}
+
+TEST_CASE("[RenderObjectDataTable] View update ordering before old buffer free") {
+	struct FakeView {
+		RID buffer;
+		bool requested = false;
+		bool updated = false;
+		uint32_t capacity = 0;
+		RID get_render_object_data_buffer() const { return requested ? buffer : RID(); }
+	};
+
+	RID old_buffer = RID::from_uint64(10);
+	RID new_buffer = RID::from_uint64(11);
+	FakeView current;
+	current.buffer = old_buffer;
+	current.requested = true;
+	FakeView other_requesting;
+	other_requesting.buffer = old_buffer;
+	other_requesting.requested = true;
+	FakeView other_unrequested;
+	other_unrequested.buffer = RID::from_uint64(12);
+	other_unrequested.requested = false;
+
+	HashSet<FakeView *> views;
+	views.insert(&current);
+	views.insert(&other_requesting);
+	views.insert(&other_unrequested);
+
+	bool free_called = false;
+	bool update_after_free = false;
+	bool all_updated_before_free = false;
+	auto update = [&](FakeView *p_view, RID p_buffer, uint32_t p_capacity) {
+		if (free_called) {
+			update_after_free = true;
+		}
+		p_view->buffer = p_buffer;
+		p_view->requested = true;
+		p_view->capacity = p_capacity;
+		p_view->updated = true;
+	};
+	auto free_old = [&](RID p_old_buffer) {
+		free_called = true;
+		all_updated_before_free = p_old_buffer == old_buffer && current.buffer == new_buffer && other_requesting.buffer == new_buffer && other_unrequested.buffer == RID::from_uint64(12);
+	};
+	commit_render_object_data_view_states(old_buffer, new_buffer, 8, &current, views, update, free_old);
+	CHECK(free_called);
+	CHECK_FALSE(update_after_free);
+	CHECK(all_updated_before_free);
+	CHECK(current.updated);
+	CHECK(other_requesting.updated);
+	CHECK_FALSE(other_unrequested.updated);
+	CHECK(current.capacity == 8);
+	CHECK(other_requesting.capacity == 8);
+
+	// Without an old buffer only the current view is updated and nothing is freed.
+	FakeView current_no_old;
+	bool free_called_no_old = false;
+	current_no_old.buffer = RID();
+	commit_render_object_data_view_states(RID(), new_buffer, 8, &current_no_old, views, [](FakeView *p_view, RID p_buffer, uint32_t p_capacity) {
+				p_view->buffer = p_buffer;
+				p_view->requested = true;
+				p_view->capacity = p_capacity;
+				p_view->updated = true; }, [&](RID) { free_called_no_old = true; });
+	CHECK(current_no_old.updated);
+	CHECK(current_no_old.buffer == new_buffer);
+	CHECK_FALSE(free_called_no_old);
 }
 
 TEST_CASE("[RenderObjectDataTable] View state and reflection probe exclusion") {
@@ -357,6 +445,18 @@ TEST_CASE("[RenderObjectDataTable] View state and reflection probe exclusion") {
 	CHECK_FALSE(render_object_data_view_requested(false, false, true));
 	CHECK_FALSE(render_object_data_view_requested(true, true, true));
 	CHECK_FALSE(render_object_data_view_requested(true, false, false));
+
+	// Reflection probe path clears the clear path in _update_render_object_data().
+	RenderObjectDataViewState probe_state;
+	probe_state.set(RID::from_uint64(9), 4, true);
+	bool probe_requested = render_object_data_view_requested(true, true, true);
+	CHECK_FALSE(probe_requested);
+	if (!probe_requested) {
+		probe_state.set(RID(), 0, false);
+	}
+	CHECK_FALSE(probe_state.has_buffer());
+	CHECK_FALSE(probe_state.get_buffer().is_valid());
+	CHECK(probe_state.get_record_count() == 0);
 }
 
 TEST_CASE("[RendererSceneCull] Render object data pending, grouping, and release rules") {

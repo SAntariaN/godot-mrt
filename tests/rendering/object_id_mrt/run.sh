@@ -11,7 +11,7 @@ set -euo pipefail
 GODOT="${1:-godot}"
 shift || true
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-LOG_FILE="$(mktemp "${TMPDIR:-/tmp}/object_id_mrt_test.XXXXXX.log")"
+LOG_FILE="$(mktemp "${TMPDIR:-/tmp}/object_id_mrt_test.XXXXXX")"
 trap 'rm -f "$LOG_FILE"' EXIT
 
 set +e

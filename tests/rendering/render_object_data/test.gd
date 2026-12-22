@@ -113,7 +113,7 @@ func _read_all(effect: CompositorEffect) -> Dictionary:
 	return {
 		"buffer": effect.last_buffer,
 		"id": effect.last_id_data,
-		"compute": effect.last_compute,
+		"compute": effect.readback_compute,
 	}
 
 
@@ -274,10 +274,11 @@ func _run() -> void:
 		await _destroy_view(view)
 	await _wait_frames(2)
 
+	# Keep the logger registered through shutdown; removing it while the render
+	# thread may still emit errors would race with LoggerBind's logger list.
 	var engine_errors: Array[String] = _error_logger.get_errors()
 	for engine_error in engine_errors:
 		printerr("ENGINE ERROR: ", engine_error)
-	OS.remove_logger(_error_logger)
 	if failures != 0 or not engine_errors.is_empty():
 		printerr("Render Object Data test failed with ", failures, " failure(s) and ", engine_errors.size(), " engine error(s).")
 		get_tree().quit(1)
@@ -507,6 +508,9 @@ func _test_callback_stages_msaa_preserved_color() -> void:
 	var post_sky_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_SKY, true, false, true)
 	var pre_trans_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT, true, false, true)
 	var post_trans_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, true, false, true)
+	# Mixed effects in one viewport: ID-only effects coexist with data-only effects.
+	var id_only_post_opaque := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_OPAQUE, false, true, false)
+	var id_only_post_transparent := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, false, true, false)
 	var opaque := _add_mesh(view, Vector3.ZERO, false)
 	var transparent := _add_mesh(view, Vector3.ZERO, true)
 	await _wait_frames(4)
@@ -520,7 +524,7 @@ func _test_callback_stages_msaa_preserved_color() -> void:
 	await _wait_frames(3)
 
 	# Read every callback stage in one frame.
-	var effects := [pre_eff, post_opaque_eff, post_sky_eff, pre_trans_eff, post_trans_eff]
+	var effects := [pre_eff, post_opaque_eff, post_sky_eff, pre_trans_eff, post_trans_eff, id_only_post_opaque, id_only_post_transparent]
 	for effect in effects:
 		effect.readback_buffer_requested = true
 		effect.readback_id_requested = true
@@ -550,6 +554,11 @@ func _test_callback_stages_msaa_preserved_color() -> void:
 	_check(_pixel_compute(post_trans_eff.last_compute, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == _vec_u32(transparent_value), "POST_TRANSPARENT compute must read transparent data")
 	_verify_compute(post_trans_eff)
 	_check(not post_trans_eff.needs_render_object_id and post_trans_eff.needs_render_object_data, "POST_TRANSPARENT effect must be data-only")
+	_check(id_only_post_opaque.needs_render_object_id and not id_only_post_opaque.needs_render_object_data, "mixed effect must be ID-only")
+	_check(id_only_post_opaque.has_id_texture and id_only_post_opaque.has_data_buffer, "mixed ID-only effect must share the viewport data request")
+	_check(_pixel_id(id_only_post_opaque.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == opaque_id, "mixed ID-only POST_OPAQUE effect must see opaque ID")
+	_check(id_only_post_transparent.needs_render_object_id and not id_only_post_transparent.needs_render_object_data, "mixed POST_TRANSPARENT effect must be ID-only")
+	_check(_pixel_id(id_only_post_transparent.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == transparent_id, "mixed ID-only POST_TRANSPARENT effect must see transparent ID")
 
 	# Preserved color clears IDs while active records persist.
 	view.environment.background_mode = Environment.BG_KEEP
@@ -1171,6 +1180,11 @@ func _test_multiview() -> void:
 
 
 func _test_reflection_probe() -> void:
+	# Probe render buffers live inside the ReflectionAtlas and compositor callbacks
+	# return early for reflection probes, so probe view accessors cannot be read
+	# from a callback. The renderer predicate and cleared view-state path are
+	# covered directly in test_render_object_id.cpp; this test checks no probe
+	# callbacks and that main-view data stays valid.
 	var view := _create_view()
 	var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, true, false, true)
 	var mesh := _add_mesh(view)

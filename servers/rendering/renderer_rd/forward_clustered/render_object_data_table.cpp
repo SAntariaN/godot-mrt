@@ -49,6 +49,10 @@ uint32_t RenderObjectDataTable::capacity_for_limit(uint32_t p_limit) {
 	return uint32_t(capacity);
 }
 
+uint32_t RenderObjectDataTable::supported_shadow_limit(uint32_t p_limit) {
+	return p_limit != 0 && p_limit <= MAX_RECORDS ? p_limit : 0;
+}
+
 void RenderObjectDataTable::mark_changed(uint32_t p_id, const Vector4i &p_data, bool p_valid, bool p_defer, uint64_t p_frame) {
 	// MAX_RECORDS is the maximum valid capacity, so this also rejects UINT32_MAX
 	// before p_id + 1 could wrap the shadow vector size.
@@ -100,12 +104,13 @@ void RenderObjectDataTable::promote_deferred_dirty(uint64_t p_current_frame, boo
 }
 
 void RenderObjectDataTable::grow_to_limit(uint32_t p_limit) {
-	if (!hook_received || p_limit == 0 || p_limit <= shadow.size()) {
+	uint32_t limit = supported_shadow_limit(p_limit);
+	if (!hook_received || limit == 0 || limit <= shadow.size()) {
 		return;
 	}
 
 	uint32_t old_size = shadow.size();
-	shadow.resize(p_limit);
+	shadow.resize(limit);
 	for (uint32_t i = old_size; i < shadow.size(); i++) {
 		shadow[i] = Vector4i();
 	}

@@ -1950,7 +1950,7 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 			render_object_data_capacity_error_logged = true;
 			ERR_PRINT("Render object data buffer capacity limit exceeded.");
 		}
-		render_object_data_upload_gate.record_attempt(frame, false);
+		fail_render_object_data_frame(render_object_data_upload_gate, frame);
 		p_render_buffers->_set_render_object_data_state(RID(), 0, false);
 		return;
 	}
@@ -1958,17 +1958,9 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 	RID old_buffer;
 	if (!render_object_data_buffer.is_valid() || capacity > render_object_data_capacity) {
 		if (!_ensure_render_object_data_buffer(p_record_limit, capacity, old_buffer)) {
-			render_object_data_upload_gate.record_attempt(frame, false);
+			fail_render_object_data_frame(render_object_data_upload_gate, frame);
 			p_render_buffers->_set_render_object_data_state(RID(), 0, false);
 			return;
-		}
-		if (old_buffer.is_valid()) {
-			// Expose the new RID through every other requesting view before old_buffer is freed.
-			for (RenderSceneBuffersRD *view : render_object_data_views) {
-				if (view != p_render_buffers.operator->() && view->get_render_object_data_buffer() == old_buffer) {
-					view->_set_render_object_data_state(render_object_data_buffer, render_object_data_capacity, true);
-				}
-			}
 		}
 	}
 
@@ -1980,9 +1972,7 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 			uint32_t size = record_count * 16u;
 			const uint8_t *data = reinterpret_cast<const uint8_t *>(render_object_data_table.get_shadow_data() + first_record);
 			Error upload_err = RD::get_singleton()->buffer_update(render_object_data_buffer, offset, size, data);
-			bool success = upload_err == OK;
-			render_object_data_table.finish_upload(success, record_count);
-			render_object_data_upload_gate.record_attempt(frame, success);
+			bool success = complete_render_object_data_upload(render_object_data_table, render_object_data_upload_gate, frame, record_count, upload_err == OK);
 			if (!success) {
 				if (!render_object_data_upload_error_logged) {
 					render_object_data_upload_error_logged = true;
@@ -1996,10 +1986,7 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 		render_object_data_upload_gate.record_attempt(frame, true);
 	}
 
-	p_render_buffers->_set_render_object_data_state(render_object_data_buffer, render_object_data_capacity, true);
-	if (old_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(old_buffer);
-	}
+	commit_render_object_data_view_states(old_buffer, render_object_data_buffer, render_object_data_capacity, p_render_buffers.operator->(), render_object_data_views, [](RenderSceneBuffersRD *p_view, RID p_buffer, uint32_t p_capacity) { p_view->_set_render_object_data_state(p_buffer, p_capacity, true); }, [](RID p_old_buffer) { RD::get_singleton()->free_rid(p_old_buffer); });
 }
 
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {

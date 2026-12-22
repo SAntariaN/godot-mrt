@@ -32,7 +32,9 @@
 
 #include "core/math/vector4i.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/rid.h"
 #include "core/typedefs.h"
 
 // CPU-side dense shadow table and dirty range tracking for the Forward+
@@ -52,6 +54,7 @@ struct RenderObjectDataTable {
 	uint64_t uploaded_bytes = 0;
 
 	static uint32_t capacity_for_limit(uint32_t p_limit);
+	static uint32_t supported_shadow_limit(uint32_t p_limit);
 
 	void mark_changed(uint32_t p_id, const Vector4i &p_data, bool p_valid, bool p_defer = false, uint64_t p_frame = 0);
 	void promote_deferred_dirty(uint64_t p_current_frame, bool p_force = false);
@@ -67,6 +70,8 @@ struct RenderObjectDataTable {
 	bool get_full_upload_range(uint32_t p_shadow_limit, uint32_t &r_first_record, uint32_t &r_record_count) const;
 	void finish_upload(bool p_success, uint32_t p_record_count);
 
+	uint64_t get_upload_call_count() const { return upload_call_count; }
+	uint64_t get_uploaded_bytes() const { return uploaded_bytes; }
 	Vector4i get_record(uint32_t p_id) const { return p_id < shadow.size() ? shadow[p_id] : Vector4i(); }
 	uint32_t get_shadow_size() const { return shadow.size(); }
 	const Vector4i *get_shadow_data() const { return shadow.ptr(); }
@@ -90,6 +95,33 @@ struct RenderObjectDataUploadGate {
 		}
 	}
 };
+
+inline void fail_render_object_data_frame(RenderObjectDataUploadGate &r_gate, uint64_t p_frame) {
+	r_gate.record_attempt(p_frame, false);
+}
+
+inline bool complete_render_object_data_upload(RenderObjectDataTable &r_table, RenderObjectDataUploadGate &r_gate, uint64_t p_frame, uint32_t p_record_count, bool p_success) {
+	r_table.finish_upload(p_success, p_record_count);
+	r_gate.record_attempt(p_frame, p_success);
+	return p_success;
+}
+
+// Update every requesting view that exposes the old buffer, then the current
+// view, and only then free the previous renderer-global buffer.
+template <typename View, typename UpdateFn, typename FreeFn>
+void commit_render_object_data_view_states(RID p_old_buffer, RID p_new_buffer, uint32_t p_new_capacity, View *p_current_view, const HashSet<View *> &p_views, UpdateFn p_update_view, FreeFn p_free_old_buffer) {
+	if (p_old_buffer.is_valid()) {
+		for (View *view : p_views) {
+			if (view != p_current_view && view->get_render_object_data_buffer() == p_old_buffer) {
+				p_update_view(view, p_new_buffer, p_new_capacity);
+			}
+		}
+	}
+	p_update_view(p_current_view, p_new_buffer, p_new_capacity);
+	if (p_old_buffer.is_valid()) {
+		p_free_old_buffer(p_old_buffer);
+	}
+}
 
 // Reflection probes never expose render object data, and views without a valid
 // Forward+ render buffer cannot request it.

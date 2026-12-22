@@ -179,6 +179,8 @@ func _dispatch_compute_layer(rd: RenderingDevice, id_texture: RID, layer: int) -
 		if manual_buffer != data_buffer or manual_id_texture != id_texture or not current_valid:
 			if manual_buffer.is_valid() and (manual_buffer != data_buffer or manual_id_texture != id_texture):
 				manual_old_set_valid = current_valid
+				if current_valid:
+					rd.free_rid(manual_set)
 			manual_set = rd.uniform_set_create(uniforms, _shader, 0)
 			manual_buffer = data_buffer
 			manual_id_texture = id_texture

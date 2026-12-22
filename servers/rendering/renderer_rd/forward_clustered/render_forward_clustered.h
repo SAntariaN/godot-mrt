@@ -891,9 +891,6 @@ public:
 
 	virtual void render_object_data_changed(uint32_t p_render_object_id, const Vector4i &p_data, bool p_valid) override;
 	static uint32_t render_object_data_capacity_for_limit(uint32_t p_limit);
-	// Internal non-bound counters for C++ tests and benchmark instrumentation.
-	uint64_t get_render_object_data_upload_call_count() const { return render_object_data_table.get_upload_call_count(); }
-	uint64_t get_render_object_data_uploaded_bytes() const { return render_object_data_table.get_uploaded_bytes(); }
 
 	/* GEOMETRY INSTANCE */
 

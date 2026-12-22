@@ -130,7 +130,7 @@
 				    return object_data.records[id];
 				}
 				[/codeblock]
-				Effects bind the data buffer as read-only. Readback with [method RenderingDevice.buffer_get_data] is render-thread-only; call it inside a compositor callback or through [method RenderingServer.call_on_render_thread], not from the main thread.
+				Effects bind the data buffer as read-only.
 			</description>
 		</method>
 		<method name="get_render_object_data_record_count" qualifiers="const">

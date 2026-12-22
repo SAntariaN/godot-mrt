@@ -446,7 +446,7 @@ TEST_CASE("[RenderObjectDataTable] View state and reflection probe exclusion") {
 	CHECK_FALSE(render_object_data_view_requested(true, true, true));
 	CHECK_FALSE(render_object_data_view_requested(true, false, false));
 
-	// Reflection probe path clears the clear path in _update_render_object_data().
+	// Reflection probe path clears the view state in _update_render_object_data().
 	RenderObjectDataViewState probe_state;
 	probe_state.set(RID::from_uint64(9), 4, true);
 	bool probe_requested = render_object_data_view_requested(true, true, true);

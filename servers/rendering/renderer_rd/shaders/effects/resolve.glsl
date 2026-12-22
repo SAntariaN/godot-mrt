@@ -11,6 +11,11 @@ layout(set = 0, binding = 0) uniform sampler2DMS source_depth;
 layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_depth;
 #endif
 
+#ifdef MODE_RESOLVE_RENDER_OBJECT_ID
+layout(set = 0, binding = 0) uniform usampler2DMS source_render_object_id;
+layout(r32ui, set = 1, binding = 0) uniform restrict writeonly uimage2D dest_render_object_id;
+#endif
+
 #ifdef MODE_RESOLVE_GI
 layout(set = 0, binding = 0) uniform sampler2DMS source_depth;
 layout(set = 0, binding = 1) uniform sampler2DMS source_normal_roughness;
@@ -47,6 +52,13 @@ void main() {
 	}
 	depth_avg /= float(params.sample_count);
 	imageStore(dest_depth, pos, vec4(depth_avg));
+
+#endif
+
+#ifdef MODE_RESOLVE_RENDER_OBJECT_ID
+
+	uint render_object_id = texelFetch(source_render_object_id, pos, 0).r;
+	imageStore(dest_render_object_id, pos, uvec4(render_object_id, 0, 0, 0));
 
 #endif
 

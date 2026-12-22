@@ -1037,6 +1037,10 @@ layout(location = 0) out vec4 frag_color;
 layout(location = 2) out vec2 motion_vector;
 #endif
 
+#ifdef USE_RENDER_OBJECT_ID_MRT
+layout(location = 3) out uint render_object_id_output;
+#endif
+
 #include "../scene_forward_aa_inc.glsl"
 
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
@@ -3193,6 +3197,10 @@ void fragment_shader(in SceneData scene_data) {
 #endif //PREMUL_ALPHA_USED
 
 #endif //MODE_SEPARATE_SPECULAR
+
+#ifdef USE_RENDER_OBJECT_ID_MRT
+	render_object_id_output = floatBitsToUint(instances.data[instance_index].compressed_aabb_position_pad.w);
+#endif
 
 #endif //MODE_RENDER_DEPTH
 #ifdef MOTION_VECTORS

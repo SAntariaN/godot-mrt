@@ -43,6 +43,7 @@
 
 #define RB_SCOPE_BUFFERS SNAME("render_buffers")
 #define RB_SCOPE_VRS SNAME("VRS")
+#define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
 
 #define RB_TEXTURE SNAME("texture")
 #define RB_TEX_COLOR SNAME("color")
@@ -62,6 +63,7 @@
 
 #define RB_TEX_BACK_COLOR SNAME("back_color")
 #define RB_TEX_BACK_DEPTH SNAME("back_depth")
+#define RB_TEX_RENDER_OBJECT_ID SNAME("render_object_id")
 
 class RenderSceneBuffersRD : public RenderSceneBuffers {
 	GDCLASS(RenderSceneBuffersRD, RenderSceneBuffers);
@@ -226,6 +228,7 @@ public:
 	Size2i get_texture_slice_size(const StringName &p_context, const StringName &p_texture_name, const uint32_t p_mipmap);
 
 	void clear_context(const StringName &p_context);
+	void free_texture(const StringName &p_context, const StringName &p_texture_name);
 
 	// Allocate shared buffers
 	void allocate_blur_textures();
@@ -325,6 +328,10 @@ public:
 	bool has_velocity_buffer(bool p_has_msaa);
 	RID get_velocity_buffer(bool p_get_msaa);
 	RID get_velocity_buffer(bool p_get_msaa, uint32_t p_layer);
+
+	bool has_render_object_id_texture() const;
+	RID get_render_object_id_texture() const;
+	RID get_render_object_id_layer(uint32_t p_layer);
 
 	RID get_velocity_depth_buffer();
 

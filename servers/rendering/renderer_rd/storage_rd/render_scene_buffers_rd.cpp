@@ -67,6 +67,9 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_depth_layer", "layer", "msaa"), &RenderSceneBuffersRD::_get_depth_layer, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_velocity_texture", "msaa"), &RenderSceneBuffersRD::_get_velocity_texture, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_velocity_layer", "layer", "msaa"), &RenderSceneBuffersRD::_get_velocity_layer, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("has_render_object_id_texture"), &RenderSceneBuffersRD::has_render_object_id_texture);
+	ClassDB::bind_method(D_METHOD("get_render_object_id_texture"), &RenderSceneBuffersRD::get_render_object_id_texture);
+	ClassDB::bind_method(D_METHOD("get_render_object_id_layer", "layer"), &RenderSceneBuffersRD::get_render_object_id_layer);
 
 	// Expose a few properties we're likely to use externally
 	ClassDB::bind_method(D_METHOD("get_render_target"), &RenderSceneBuffersRD::get_render_target);
@@ -510,6 +513,15 @@ void RenderSceneBuffersRD::clear_context(const StringName &p_context) {
 	}
 }
 
+void RenderSceneBuffersRD::free_texture(const StringName &p_context, const StringName &p_texture_name) {
+	NTKey key(p_context, p_texture_name);
+	if (!named_textures.has(key)) {
+		return;
+	}
+	free_named_texture(named_textures[key]);
+	named_textures.erase(key);
+}
+
 // Allocate shared buffers
 void RenderSceneBuffersRD::allocate_blur_textures() {
 	if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0)) {
@@ -785,6 +797,24 @@ RID RenderSceneBuffersRD::get_velocity_buffer(bool p_get_msaa, uint32_t p_layer)
 			return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY, p_layer, 0);
 		}
 	}
+}
+
+bool RenderSceneBuffersRD::has_render_object_id_texture() const {
+	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
+}
+
+RID RenderSceneBuffersRD::get_render_object_id_texture() const {
+	if (!has_render_object_id_texture()) {
+		return RID();
+	}
+	return get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
+}
+
+RID RenderSceneBuffersRD::get_render_object_id_layer(uint32_t p_layer) {
+	if (!has_render_object_id_texture()) {
+		return RID();
+	}
+	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, p_layer, 0);
 }
 
 RID RenderSceneBuffersRD::get_velocity_depth_buffer() {

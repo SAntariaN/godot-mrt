@@ -69,6 +69,17 @@
 			}
 			[/codeblock]
 		</member>
+		<member name="needs_render_object_id" type="bool" setter="set_needs_render_object_id" getter="get_needs_render_object_id">
+			If [code]true[/code], this requests a render object ID buffer for the viewport. Only supported by the Forward+ renderer.
+			[b]Note:[/b] In [method _render_callback], to access the render object ID buffer use:
+			[codeblock]
+			var render_scene_buffers = render_data.get_render_scene_buffers()
+			var render_object_id_buffer = render_scene_buffers.get_render_object_id_texture()
+			[/codeblock]
+			The buffer is an [code]R32_UINT[/code] texture where each pixel stores the nonzero render object ID of the last rendered geometry, or [code]0[/code] if no geometry was rendered. Instances attached to the same [code]ObjectID[/code] with [method RenderingServer.instance_attach_object_instance_id] share the same render object ID. MultiMesh and particle sub-instances share their parent instance's render object ID. Transparent geometry overwrites the opaque render object ID.
+			The buffer is cleared to [code]0[/code] before [constant EFFECT_CALLBACK_TYPE_PRE_OPAQUE], contains opaque geometry after the opaque pass, and contains the final result after the transparent pass. When MSAA is enabled, the buffer is resolved by selecting sample 0, so pixels on geometry edges may store [code]0[/code] when sample 0 is uncovered even if other samples are covered.
+			[b]Note:[/b] Render object IDs are stable while any instance sharing their [code]ObjectID[/code] is alive, but they may be reused immediately after the last instance in the group is freed. Do not store them across frames for temporal effects or caching. [method RenderingServer.instance_get_object_instance_id_from_render_object_id] is invalidated and may return a different [code]ObjectID[/code] after reuse.
+		</member>
 		<member name="needs_separate_specular" type="bool" setter="set_needs_separate_specular" getter="get_needs_separate_specular">
 			If [code]true[/code] this triggers specular data being rendered to a separate buffer and combined after effects have been applied, only applicable for the Forward+ renderer.
 		</member>

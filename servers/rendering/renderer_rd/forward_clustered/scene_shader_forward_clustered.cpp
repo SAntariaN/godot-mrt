@@ -319,6 +319,10 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 				shader_flags |= SHADER_COLOR_PASS_FLAG_MULTIVIEW;
 			}
 
+			if (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_RENDER_OBJECT_ID) {
+				shader_flags |= SHADER_COLOR_PASS_FLAG_RENDER_OBJECT_ID;
+			}
+
 			return ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + shader_flags;
 		} break;
 		default: {
@@ -343,11 +347,16 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 			"WIREFRAME:", p_pipeline_key.wireframe);
 #endif
 
-	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors
+	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors, attachment 3: Render Object ID.
+	bool use_render_object_id = p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS && (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_RENDER_OBJECT_ID);
+	int color_pass_attachment_count = ForwardClusteredColorPassLayout::get_attachment_count(use_render_object_id);
 	RD::PipelineColorBlendState::Attachment blend_attachment = blend_mode_to_blend_attachment(BlendMode(blend_mode));
 	RD::PipelineColorBlendState blend_state_color_blend;
 	blend_state_color_blend.attachments = { blend_attachment, RD::PipelineColorBlendState::Attachment(), RD::PipelineColorBlendState::Attachment() };
-	RD::PipelineColorBlendState blend_state_color_opaque = RD::PipelineColorBlendState::create_disabled(3);
+	if (use_render_object_id) {
+		blend_state_color_blend.attachments.push_back(RD::PipelineColorBlendState::Attachment());
+	}
+	RD::PipelineColorBlendState blend_state_color_opaque = RD::PipelineColorBlendState::create_disabled(color_pass_attachment_count);
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness = RD::PipelineColorBlendState::create_disabled(1);
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness_giprobe = RD::PipelineColorBlendState::create_disabled(2);
 
@@ -665,11 +674,13 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			"\n#define USE_LIGHTMAP\n", // SHADER_COLOR_PASS_FLAG_LIGHTMAP
 			"\n#define USE_MULTIVIEW\n", // SHADER_COLOR_PASS_FLAG_MULTIVIEW
 			"\n#define MOTION_VECTORS\n", // SHADER_COLOR_PASS_FLAG_MOTION_VECTORS
+			"\n#define USE_RENDER_OBJECT_ID_MRT\n", // SHADER_COLOR_PASS_FLAG_RENDER_OBJECT_ID
 		};
 
-		for (int i = 0; i < SHADER_COLOR_PASS_FLAG_COUNT; i++) {
+		const int color_pass_flag_count = 1 << color_pass_flags.size();
+		for (int i = 0; i < color_pass_flag_count; i++) {
 			String version = "";
-			for (int j = 0; (1 << j) < SHADER_COLOR_PASS_FLAG_COUNT; j += 1) {
+			for (int j = 0; (1 << j) < color_pass_flag_count; j += 1) {
 				if ((1 << j) & i) {
 					version += color_pass_flags[j];
 				}
@@ -679,7 +690,18 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			ShaderGroup group = SHADER_GROUP_BASE;
 			bool advanced_group = (i & SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR) || (i & SHADER_COLOR_PASS_FLAG_LIGHTMAP) || (i & SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
 			bool multiview_group = i & SHADER_COLOR_PASS_FLAG_MULTIVIEW;
-			if (advanced_group && multiview_group) {
+			bool render_object_id_group = i & SHADER_COLOR_PASS_FLAG_RENDER_OBJECT_ID;
+			if (render_object_id_group) {
+				if (advanced_group && multiview_group) {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED_MULTIVIEW;
+				} else if (advanced_group) {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED;
+				} else if (multiview_group) {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_MULTIVIEW;
+				} else {
+					group = SHADER_GROUP_RENDER_OBJECT_ID_BASE;
+				}
+			} else if (advanced_group && multiview_group) {
 				group = SHADER_GROUP_ADVANCED_MULTIVIEW;
 			} else if (advanced_group) {
 				group = SHADER_GROUP_ADVANCED;
@@ -1056,6 +1078,19 @@ bool SceneShaderForwardClustered::is_advanced_shader_group_enabled(bool p_multiv
 		return shader.is_group_enabled(SHADER_GROUP_ADVANCED_MULTIVIEW);
 	} else {
 		return shader.is_group_enabled(SHADER_GROUP_ADVANCED);
+	}
+}
+
+void SceneShaderForwardClustered::enable_render_object_id_shader_group() {
+	shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_BASE);
+	if (shader.is_group_enabled(SHADER_GROUP_ADVANCED)) {
+		shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED);
+	}
+	if (shader.is_group_enabled(SHADER_GROUP_MULTIVIEW)) {
+		shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_MULTIVIEW);
+	}
+	if (shader.is_group_enabled(SHADER_GROUP_ADVANCED_MULTIVIEW)) {
+		shader.enable_group(SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED_MULTIVIEW);
 	}
 }
 

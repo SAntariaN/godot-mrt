@@ -1846,7 +1846,7 @@
 			<param index="0" name="instance" type="RID" />
 			<param index="1" name="id" type="int" />
 			<description>
-				Attaches a unique Object ID to instance. Object ID must be attached to instance for proper culling with [method instances_cull_aabb], [method instances_cull_convex], and [method instances_cull_ray].
+				Attaches a unique Object ID to instance. Object ID must be attached to instance for proper culling with [method instances_cull_aabb], [method instances_cull_convex], and [method instances_cull_ray]. Instances attached to the same Object ID also share the same render object ID used by [member CompositorEffect.needs_render_object_id].
 			</description>
 		</method>
 		<method name="instance_attach_skeleton">
@@ -1980,6 +1980,20 @@
 			<param index="5" name="fade_mode" type="int" enum="RenderingServer.VisibilityRangeFadeMode" />
 			<description>
 				Sets the visibility range values for the given geometry instance. Equivalent to [member GeometryInstance3D.visibility_range_begin] and related properties.
+			</description>
+		</method>
+		<method name="instance_get_object_instance_id_from_render_object_id" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="render_object_id" type="int" />
+			<description>
+				Returns the Object ID associated with the given render object ID, or [code]0[/code] if the render object ID is not active or was allocated for an instance without an Object ID. The mapping is invalidated when the render object ID is reused after its group is freed.
+			</description>
+		</method>
+		<method name="instance_get_render_object_id" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="instance" type="RID" />
+			<description>
+				Returns the nonzero render object ID assigned to the given geometry instance, or [code]0[/code] if the instance does not render geometry. Instances attached to the same Object ID share the same render object ID. Render object IDs are stable while any instance sharing their Object ID is alive, and may be reused after the last instance in the group is freed.
 			</description>
 		</method>
 		<method name="instance_set_base">
@@ -5737,6 +5751,9 @@
 		</constant>
 		<constant name="COMPOSITOR_EFFECT_FLAG_NEEDS_SEPARATE_SPECULAR" value="16" enum="CompositorEffectFlags">
 			The rendering effect requires specular data to be separated out (Forward+ only).
+		</constant>
+		<constant name="COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_ID" value="32" enum="CompositorEffectFlags">
+			The rendering effect requires the render object ID buffer (Forward+ only).
 		</constant>
 		<constant name="COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE" value="0" enum="CompositorEffectCallbackType">
 			The callback is called before our opaque rendering pass, but after depth prepass (if applicable).

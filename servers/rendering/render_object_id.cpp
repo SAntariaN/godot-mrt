@@ -40,6 +40,7 @@ uint32_t RenderObjectIDAllocator::_allocate_id() {
 			id = next_id++;
 		} while (id == 0 || entries.has(id));
 	}
+	id_high_water = MAX(id_high_water, id);
 	return id;
 }
 

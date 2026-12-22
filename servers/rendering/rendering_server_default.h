@@ -954,6 +954,8 @@ public:
 	FUNC2(instance_attach_object_instance_id, RID, ObjectID)
 	FUNC1RC(uint32_t, instance_get_render_object_id, RID)
 	FUNC1RC(ObjectID, instance_get_object_instance_id_from_render_object_id, uint32_t)
+	FUNC2(instance_set_render_object_data, RID, const Vector4i &)
+	FUNC1RC(Vector4i, instance_get_render_object_data, RID)
 	FUNC3(instance_set_blend_shape_weight, RID, int, float)
 	FUNC3(instance_set_surface_override_material, RID, int, RID)
 	FUNC2(instance_set_visible, RID, bool)

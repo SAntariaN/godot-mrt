@@ -178,6 +178,11 @@ private:
 	// Data buffers
 	mutable HashMap<StringName, Ref<RenderBufferCustomDataRD>> data_buffers;
 
+	// Borrowed per-view render object data state, valid during compositor callbacks.
+	RID render_object_data_buffer;
+	uint32_t render_object_data_record_count = 0;
+	bool render_object_data_requested = false;
+
 	// Samplers.
 	RendererRD::MaterialStorage::Samplers samplers;
 
@@ -332,6 +337,11 @@ public:
 	bool has_render_object_id_texture() const;
 	RID get_render_object_id_texture() const;
 	RID get_render_object_id_layer(uint32_t p_layer);
+
+	void _set_render_object_data_state(RID p_buffer, uint32_t p_record_count, bool p_requested);
+	bool has_render_object_data_buffer() const;
+	RID get_render_object_data_buffer() const;
+	int get_render_object_data_record_count() const;
 
 	RID get_velocity_depth_buffer();
 

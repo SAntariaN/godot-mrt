@@ -1846,7 +1846,7 @@
 			<param index="0" name="instance" type="RID" />
 			<param index="1" name="id" type="int" />
 			<description>
-				Attaches a unique Object ID to instance. Object ID must be attached to instance for proper culling with [method instances_cull_aabb], [method instances_cull_convex], and [method instances_cull_ray]. Instances attached to the same Object ID also share the same render object ID used by [member CompositorEffect.needs_render_object_id].
+				Attaches a unique Object ID to instance. Object ID must be attached to instance for proper culling with [method instances_cull_aabb], [method instances_cull_convex], and [method instances_cull_ray]. Instances attached to the same Object ID also share the same render object ID used by [member CompositorEffect.needs_render_object_id] and the same render object data record used by [member CompositorEffect.needs_render_object_data].
 			</description>
 		</method>
 		<method name="instance_attach_skeleton">
@@ -1989,6 +1989,13 @@
 				Returns the Object ID associated with the given render object ID, or [code]0[/code] if the render object ID is not active or was allocated for an instance without an Object ID. The mapping is invalidated when the render object ID is reused after its group is freed.
 			</description>
 		</method>
+		<method name="instance_get_render_object_data" qualifiers="const">
+			<return type="Vector4i" />
+			<param index="0" name="instance" type="RID" />
+			<description>
+				Returns the shared render object data record for the group of [param instance] when its render object ID is nonzero. Otherwise returns the pending per-instance value, or [code]Vector4i(0, 0, 0, 0)[/code] if none was set. Unlike [member GeometryInstance3D.render_object_data], this is the authoritative shared group record. This is a synchronous RenderingServer getter and may block the calling thread until the rendering server processes the command queue. The data is render-frame state: it is cleared when the group is released and is not preserved across render object ID reuse.
+			</description>
+		</method>
 		<method name="instance_get_render_object_id" qualifiers="const">
 			<return type="int" />
 			<param index="0" name="instance" type="RID" />
@@ -2052,6 +2059,16 @@
 			<param index="2" name="use_aabb_center" type="bool" />
 			<description>
 				Sets the sorting offset and switches between using the bounding box or instance origin for depth sorting.
+			</description>
+		</method>
+		<method name="instance_set_render_object_data">
+			<return type="void" />
+			<param index="0" name="instance" type="RID" />
+			<param index="1" name="data" type="Vector4i" />
+			<description>
+				Sets the four unsigned 32-bit words of the render object data record for [param instance]. [Vector4i] components are bit patterns reinterpreted as [code]uint32_t[/code]; for example, [code]-1[/code] represents [code]0xFFFFFFFF[/code]. The engine does not interpret any bit, but projects commonly use channel 0 as a flags mask.
+				When [param instance] has a nonzero render object ID, this updates the shared record for its render object ID group. Last write wins in RenderingServer command order. All group members observe the last value, but only this instance's pending cache is updated. When [param instance] has no active render object ID (for example, before a base is assigned or for a non-geometry instance), this stores only that instance's pending value. A non-geometry instance cannot update or seed a group created by another instance; call this with the RID of a geometry instance whose [method instance_get_render_object_id] is nonzero to update a shared group record.
+				Changes are queued like other [code]instance_set_*[/code] calls and are visible to compositor effects starting at [constant CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_OPAQUE] on the next rendered frame after the command queue is processed. Changes made after callbacks begin appear on the following frame. Removing a geometry base releases that instance's group reference; the group record persists while another member still renders geometry and clears to zero when the last geometry reference is released. Re-adding a base joins an existing group and inherits its record, or creates a new group seeded from that instance's pending value (or zero if it never set data). Records are render-frame state: reusing a released render object ID starts from zero or the acquiring instance's pending value, never the old record. Forward+ exposes the records as a read-only storage buffer of [code]uvec4[/code] records; Mobile and Compatibility accept the API but expose no data buffer. The buffer is retained by the renderer as idle GPU memory after its first allocation until renderer shutdown.
 			</description>
 		</method>
 		<method name="instance_set_scenario">
@@ -5754,6 +5771,9 @@
 		</constant>
 		<constant name="COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_ID" value="32" enum="CompositorEffectFlags">
 			The rendering effect requires the render object ID buffer (Forward+ only).
+		</constant>
+		<constant name="COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_DATA" value="64" enum="CompositorEffectFlags">
+			The rendering effect requires the render object data storage buffer and the render object ID buffer (Forward+ only).
 		</constant>
 		<constant name="COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE" value="0" enum="CompositorEffectCallbackType">
 			The callback is called before our opaque rendering pass, but after depth prepass (if applicable).

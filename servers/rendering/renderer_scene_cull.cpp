@@ -558,6 +558,17 @@ void RendererSceneCull::scenario_add_viewport_visibility_mask(RID p_scenario, RI
 
 /* INSTANCING API */
 
+void RendererSceneCull::_notify_render_object_data_changed(uint32_t p_render_object_id, const Vector4i &p_data, bool p_valid) {
+	if (scene_render) {
+		scene_render->render_object_data_changed(p_render_object_id, p_data, p_valid);
+	}
+}
+
+uint32_t RendererSceneCull::_get_render_object_id_limit() const {
+	uint64_t limit64 = uint64_t(render_object_id_allocator.get_id_high_water()) + 1;
+	return limit64 <= UINT32_MAX ? uint32_t(limit64) : 0;
+}
+
 void RendererSceneCull::_set_instance_object_id(Instance *p_instance, ObjectID p_object_id) {
 	bool is_geometry = (1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK;
 	if (p_instance->object_id == p_object_id) {
@@ -570,8 +581,14 @@ void RendererSceneCull::_set_instance_object_id(Instance *p_instance, ObjectID p
 	}
 
 	if (p_instance->render_object_id != 0) {
-		render_object_id_allocator.release(p_instance->render_object_id);
+		uint32_t old_id = p_instance->render_object_id;
+		uint32_t group_count = render_object_id_allocator.get_group_count();
+		render_object_id_allocator.release(old_id);
 		p_instance->render_object_id = 0;
+		if (render_object_id_allocator.get_group_count() < group_count && render_object_data_records.has(old_id)) {
+			render_object_data_records.erase(old_id);
+			_notify_render_object_data_changed(old_id, Vector4i(), false);
+		}
 	}
 
 	p_instance->object_id = p_object_id;
@@ -579,7 +596,15 @@ void RendererSceneCull::_set_instance_object_id(Instance *p_instance, ObjectID p
 		return;
 	}
 
+	uint32_t group_count = render_object_id_allocator.get_group_count();
 	p_instance->render_object_id = render_object_id_allocator.acquire(p_object_id);
+	if (render_object_id_allocator.get_group_count() > group_count) {
+		const Vector4i *pending = render_object_data_pending.getptr(p_instance->self);
+		if (pending) {
+			render_object_data_records[p_instance->render_object_id] = *pending;
+			_notify_render_object_data_changed(p_instance->render_object_id, *pending, true);
+		}
+	}
 	if (p_instance->base_data) {
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
 		if (geom->geometry_instance) {
@@ -1088,6 +1113,29 @@ uint32_t RendererSceneCull::instance_get_render_object_id(RID p_instance) const 
 
 ObjectID RendererSceneCull::instance_get_object_instance_id_from_render_object_id(uint32_t p_render_object_id) const {
 	return render_object_id_allocator.get_object_id(p_render_object_id);
+}
+
+void RendererSceneCull::instance_set_render_object_data(RID p_instance, const Vector4i &p_data) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+
+	if (instance->render_object_id != 0) {
+		render_object_data_records[instance->render_object_id] = p_data;
+		_notify_render_object_data_changed(instance->render_object_id, p_data, true);
+	}
+	render_object_data_pending[p_instance] = p_data;
+}
+
+Vector4i RendererSceneCull::instance_get_render_object_data(RID p_instance) const {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL_V(instance, Vector4i());
+
+	if (instance->render_object_id != 0) {
+		const Vector4i *record = render_object_data_records.getptr(instance->render_object_id);
+		return record ? *record : Vector4i();
+	}
+	const Vector4i *pending = render_object_data_pending.getptr(p_instance);
+	return pending ? *pending : Vector4i();
 }
 
 void RendererSceneCull::instance_set_blend_shape_weight(RID p_instance, int p_shape, float p_weight) {
@@ -3777,7 +3825,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	}
 
 	RENDER_TIMESTAMP("Render 3D Scene");
-	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
+	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info, _get_render_object_id_limit());
 
 	if (p_viewport.is_valid()) {
 		RSG::viewport->viewport_set_prev_camera_data(p_viewport, p_camera_data);
@@ -3844,7 +3892,7 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 	RendererSceneRender::CameraData camera_data;
 	camera_data.set_camera(Transform3D(), Projection(), true, false);
 
-	scene_render->render_scene(p_render_buffers, &camera_data, &camera_data, PagedArray<RenderGeometryInstance *>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), environment, RID(), compositor, p_shadow_atlas, RID(), scenario->reflection_atlas, RID(), 0, 0, nullptr, 0, nullptr, 0, p_window_output_max_value, nullptr);
+	scene_render->render_scene(p_render_buffers, &camera_data, &camera_data, PagedArray<RenderGeometryInstance *>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), PagedArray<RID>(), environment, RID(), compositor, p_shadow_atlas, RID(), scenario->reflection_atlas, RID(), 0, 0, nullptr, 0, nullptr, 0, p_window_output_max_value, nullptr, nullptr, _get_render_object_id_limit());
 #endif
 }
 
@@ -4499,6 +4547,7 @@ bool RendererSceneCull::free(RID p_rid) {
 		instance->instance_uniforms.free(instance->self);
 		update_dirty_instances(); //in case something changed this
 
+		render_object_data_pending.erase(p_rid);
 		instance_owner.free(p_rid);
 	} else {
 		return false;

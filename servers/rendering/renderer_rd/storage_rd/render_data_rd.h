@@ -73,6 +73,8 @@ public:
 	uint32_t directional_light_count = 0;
 	bool directional_light_soft_shadows = false;
 
+	uint32_t render_object_id_limit = 0;
+
 	bool lightmap_bicubic_filter = false;
 
 	float window_output_max_value = 1.0;

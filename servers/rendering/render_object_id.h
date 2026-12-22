@@ -49,6 +49,7 @@ class RenderObjectIDAllocator {
 	HashMap<ObjectID, uint32_t> object_to_id;
 	LocalVector<uint32_t> free_ids;
 	uint32_t next_id = 1;
+	uint32_t id_high_water = 0;
 
 	uint32_t _allocate_id();
 
@@ -57,4 +58,5 @@ public:
 	void release(uint32_t p_id);
 	ObjectID get_object_id(uint32_t p_id) const;
 	uint32_t get_group_count() const { return entries.size(); }
+	uint32_t get_id_high_water() const { return id_high_water; }
 };

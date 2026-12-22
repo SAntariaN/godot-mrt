@@ -108,6 +108,37 @@
 				Returns the applied 3D MSAA mode for this viewport.
 			</description>
 		</method>
+		<method name="get_render_object_data_buffer" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the borrowed, renderer-owned storage buffer RID holding render object data [code]uvec4[/code] records for the current viewport, or an empty RID if [method has_render_object_data_buffer] is [code]false[/code]. Each record is 16 bytes keyed directly by the render object ID from the ID texture; record [code]0[/code] is always zero. The RID is valid only during compositor callbacks for the current frame, must not be freed by the caller, and must not be cached across frames because it changes when the buffer's capacity grows.
+				When the buffer RID changes after growth, old uniform sets built with the old RID become immediately invalid ([method RenderingDevice.uniform_set_is_valid] returns [code]false[/code]). Effects using [UniformSetCacheRD] should build their storage-buffer [RDUniform] from this method every frame and call [method UniformSetCacheRD.get_cache]; no manual RID tracking is needed. Effects creating uniform sets manually with [method RenderingDevice.uniform_set_create] must rebuild when this RID changes or the old set is invalid, and must never call [method RenderingDevice.free_rid] on an invalidated old set. Always guard cleanup frees of manual uniform sets with [method RenderingDevice.uniform_set_is_valid].
+				Readback with [method RenderingDevice.buffer_get_data] is render-thread-only. Call it inside a compositor callback or through [method RenderingServer.call_on_render_thread]; calling it from the main thread returns an empty array.
+				This feature is Forward+ only. Reflection probes and views without an enabled effect requesting [member CompositorEffect.needs_render_object_data] report no data buffer.
+
+				Storage-buffer compute shader usage example:
+				[codeblock]
+				layout(set = 1, binding = 0) uniform usampler2D render_object_id_sampler;
+				layout(std430, set = 1, binding = 1) readonly buffer RenderObjectData {
+				    uvec4 records[];
+				} object_data;
+
+				uvec4 get_object_data(ivec2 coord) {
+				    uint id = texelFetch(render_object_id_sampler, coord, 0).r;
+				    // The buffer covers every render object ID in the current ID texture.
+				    // Background ID 0 maps to the zero record.
+				    return object_data.records[id];
+				}
+				[/codeblock]
+				Effects bind the data buffer as read-only.
+			</description>
+		</method>
+		<method name="get_render_object_data_record_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of [code]uvec4[/code] records in the render object data buffer when [method has_render_object_data_buffer] is [code]true[/code], otherwise [code]0[/code]. The count covers every render object ID that can appear in the current render object ID texture and is a power of two. Use it for diagnostics or bounds checks; reading records outside the buffer is undefined.
+			</description>
+		</method>
 		<method name="get_render_object_id_layer">
 			<return type="RID" />
 			<param index="0" name="layer" type="int" />
@@ -233,6 +264,12 @@
 			<return type="int" />
 			<description>
 				Returns the view count for the associated viewport.
+			</description>
+		</method>
+		<method name="has_render_object_data_buffer" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] only when an enabled effect in this viewport requested render object data and the renderer exposed a valid data buffer for the current frame. Returns [code]false[/code] when unrequested, for reflection probes, when the renderer does not support the data buffer, and when the latest allocation or upload failed. The data buffer is retained by the renderer as idle GPU memory after its first allocation even while no viewport requests it, so this accessor is the per-view availability signal.
 			</description>
 		</method>
 		<method name="has_render_object_id_texture" qualifiers="const">

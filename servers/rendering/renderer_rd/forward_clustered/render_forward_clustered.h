@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_set.h"
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
@@ -37,6 +38,7 @@
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_object_data_table.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
@@ -181,6 +183,23 @@ private:
 	virtual void setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
 	RID render_base_uniform_set;
+
+	RID render_object_data_buffer;
+	uint32_t render_object_data_capacity = 0;
+	RenderObjectDataTable render_object_data_table;
+	RenderObjectDataUploadGate render_object_data_upload_gate;
+	HashSet<RenderSceneBuffersRD *> render_object_data_views;
+	bool render_object_data_in_callbacks = false;
+	bool render_object_data_capacity_error_logged = false;
+	bool render_object_data_create_error_logged = false;
+	bool render_object_data_clear_error_logged = false;
+	bool render_object_data_upload_error_logged = false;
+
+	bool _ensure_render_object_data_buffer(uint32_t p_record_limit, uint32_t p_capacity, RID &r_old_buffer);
+	void _update_render_object_data(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_record_limit, bool p_requesting);
+	void _register_render_object_data_view(RenderSceneBuffersRD *p_view);
+	void _unregister_render_object_data_view(RenderSceneBuffersRD *p_view);
+	void _process_compositor_effects_with_data_capture(RSE::CompositorEffectCallbackType p_type, const RenderDataRD *p_render_data);
 
 	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
 
@@ -869,6 +888,9 @@ public:
 	virtual AABB sdfgi_get_pending_region_bounds(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const override;
 	virtual uint32_t sdfgi_get_pending_region_cascade(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const override;
 	RID sdfgi_get_ubo() const { return gi.sdfgi_ubo; }
+
+	virtual void render_object_data_changed(uint32_t p_render_object_id, const Vector4i &p_data, bool p_valid) override;
+	static uint32_t render_object_data_capacity_for_limit(uint32_t p_limit);
 
 	/* GEOMETRY INSTANCE */
 

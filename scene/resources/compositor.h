@@ -60,6 +60,7 @@ private:
 	bool needs_normal_roughness = false;
 	bool needs_separate_specular = false;
 	bool needs_render_object_id = false;
+	bool needs_render_object_data = false;
 
 protected:
 	static void _bind_methods();
@@ -95,6 +96,9 @@ public:
 
 	void set_needs_render_object_id(bool p_enabled);
 	bool get_needs_render_object_id() const;
+
+	void set_needs_render_object_data(bool p_enabled);
+	bool get_needs_render_object_data() const;
 
 	CompositorEffect();
 	~CompositorEffect();

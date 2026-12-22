@@ -69,6 +69,10 @@ void CompositorEffect::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_needs_render_object_id"), &CompositorEffect::get_needs_render_object_id);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_render_object_id"), "set_needs_render_object_id", "get_needs_render_object_id");
 
+	ClassDB::bind_method(D_METHOD("set_needs_render_object_data", "enable"), &CompositorEffect::set_needs_render_object_data);
+	ClassDB::bind_method(D_METHOD("get_needs_render_object_data"), &CompositorEffect::get_needs_render_object_data);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_render_object_data"), "set_needs_render_object_data", "get_needs_render_object_data");
+
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_PRE_OPAQUE)
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_OPAQUE)
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_SKY)
@@ -203,6 +207,19 @@ void CompositorEffect::set_needs_render_object_id(bool p_enabled) {
 
 bool CompositorEffect::get_needs_render_object_id() const {
 	return needs_render_object_id;
+}
+
+void CompositorEffect::set_needs_render_object_data(bool p_enabled) {
+	needs_render_object_data = p_enabled;
+	if (rid.is_valid()) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		ERR_FAIL_NULL(rs);
+		rs->compositor_effect_set_flag(rid, RSE::CompositorEffectFlags::COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_DATA, needs_render_object_data);
+	}
+}
+
+bool CompositorEffect::get_needs_render_object_data() const {
+	return needs_render_object_data;
 }
 
 CompositorEffect::CompositorEffect() {

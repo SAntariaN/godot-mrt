@@ -1021,8 +1021,13 @@ public:
 
 	mutable RID_Owner<Instance, true> instance_owner{ 65536, 4194304 };
 	RenderObjectIDAllocator render_object_id_allocator;
+	HashMap<uint32_t, Vector4i> render_object_data_records;
+	HashMap<RID, Vector4i> render_object_data_pending;
 
 	void _set_instance_object_id(Instance *p_instance, ObjectID p_object_id);
+	void _notify_render_object_data_changed(uint32_t p_render_object_id, const Vector4i &p_data, bool p_valid);
+	static uint32_t render_object_id_limit_for_high_water(uint32_t p_high_water);
+	uint32_t _get_render_object_id_limit() const;
 
 	uint32_t geometry_instance_pair_mask = 0; // used in traditional forward, unnecessary on clustered
 
@@ -1040,6 +1045,8 @@ public:
 	virtual void instance_attach_object_instance_id(RID p_instance, ObjectID p_id);
 	virtual uint32_t instance_get_render_object_id(RID p_instance) const;
 	virtual ObjectID instance_get_object_instance_id_from_render_object_id(uint32_t p_render_object_id) const;
+	virtual void instance_set_render_object_data(RID p_instance, const Vector4i &p_data);
+	virtual Vector4i instance_get_render_object_data(RID p_instance) const;
 	virtual void instance_set_blend_shape_weight(RID p_instance, int p_shape, float p_weight);
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);

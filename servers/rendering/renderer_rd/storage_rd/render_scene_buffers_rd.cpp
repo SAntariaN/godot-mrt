@@ -70,6 +70,9 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_render_object_id_texture"), &RenderSceneBuffersRD::has_render_object_id_texture);
 	ClassDB::bind_method(D_METHOD("get_render_object_id_texture"), &RenderSceneBuffersRD::get_render_object_id_texture);
 	ClassDB::bind_method(D_METHOD("get_render_object_id_layer", "layer"), &RenderSceneBuffersRD::get_render_object_id_layer);
+	ClassDB::bind_method(D_METHOD("has_render_object_data_buffer"), &RenderSceneBuffersRD::has_render_object_data_buffer);
+	ClassDB::bind_method(D_METHOD("get_render_object_data_buffer"), &RenderSceneBuffersRD::get_render_object_data_buffer);
+	ClassDB::bind_method(D_METHOD("get_render_object_data_record_count"), &RenderSceneBuffersRD::get_render_object_data_record_count);
 
 	// Expose a few properties we're likely to use externally
 	ClassDB::bind_method(D_METHOD("get_render_target"), &RenderSceneBuffersRD::get_render_target);
@@ -138,6 +141,8 @@ void RenderSceneBuffersRD::cleanup() {
 		free_named_texture(E.value);
 	}
 	named_textures.clear();
+
+	render_object_data_view_state.set(RID(), 0, false);
 
 	// Clear weight_buffer / blur textures.
 	for (WeightBuffers &weight_buffer : weight_buffers) {
@@ -815,6 +820,22 @@ RID RenderSceneBuffersRD::get_render_object_id_layer(uint32_t p_layer) {
 		return RID();
 	}
 	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, p_layer, 0);
+}
+
+void RenderSceneBuffersRD::_set_render_object_data_state(RID p_buffer, uint32_t p_record_count, bool p_requested) {
+	render_object_data_view_state.set(p_buffer, p_record_count, p_requested);
+}
+
+bool RenderSceneBuffersRD::has_render_object_data_buffer() const {
+	return render_object_data_view_state.has_buffer();
+}
+
+RID RenderSceneBuffersRD::get_render_object_data_buffer() const {
+	return render_object_data_view_state.get_buffer();
+}
+
+int RenderSceneBuffersRD::get_render_object_data_record_count() const {
+	return render_object_data_view_state.get_record_count();
 }
 
 RID RenderSceneBuffersRD::get_velocity_depth_buffer() {

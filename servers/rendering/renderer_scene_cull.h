@@ -1026,6 +1026,7 @@ public:
 
 	void _set_instance_object_id(Instance *p_instance, ObjectID p_object_id);
 	void _notify_render_object_data_changed(uint32_t p_render_object_id, const Vector4i &p_data, bool p_valid);
+	static uint32_t render_object_id_limit_for_high_water(uint32_t p_high_water);
 	uint32_t _get_render_object_id_limit() const;
 
 	uint32_t geometry_instance_pair_mask = 0; // used in traditional forward, unnecessary on clustered

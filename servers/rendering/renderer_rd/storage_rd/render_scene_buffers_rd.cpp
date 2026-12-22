@@ -142,9 +142,7 @@ void RenderSceneBuffersRD::cleanup() {
 	}
 	named_textures.clear();
 
-	render_object_data_buffer = RID();
-	render_object_data_record_count = 0;
-	render_object_data_requested = false;
+	render_object_data_view_state.set(RID(), 0, false);
 
 	// Clear weight_buffer / blur textures.
 	for (WeightBuffers &weight_buffer : weight_buffers) {
@@ -825,21 +823,19 @@ RID RenderSceneBuffersRD::get_render_object_id_layer(uint32_t p_layer) {
 }
 
 void RenderSceneBuffersRD::_set_render_object_data_state(RID p_buffer, uint32_t p_record_count, bool p_requested) {
-	render_object_data_buffer = p_buffer;
-	render_object_data_record_count = p_record_count;
-	render_object_data_requested = p_requested;
+	render_object_data_view_state.set(p_buffer, p_record_count, p_requested);
 }
 
 bool RenderSceneBuffersRD::has_render_object_data_buffer() const {
-	return render_object_data_requested && render_object_data_buffer.is_valid();
+	return render_object_data_view_state.has_buffer();
 }
 
 RID RenderSceneBuffersRD::get_render_object_data_buffer() const {
-	return has_render_object_data_buffer() ? render_object_data_buffer : RID();
+	return render_object_data_view_state.get_buffer();
 }
 
 int RenderSceneBuffersRD::get_render_object_data_record_count() const {
-	return has_render_object_data_buffer() ? int(render_object_data_record_count) : 0;
+	return render_object_data_view_state.get_record_count();
 }
 
 RID RenderSceneBuffersRD::get_velocity_depth_buffer() {

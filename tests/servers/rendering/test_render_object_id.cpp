@@ -34,6 +34,7 @@ TEST_FORCE_LINK(test_render_object_id)
 
 #include "servers/rendering/render_object_id.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_object_data_table.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_object_data_view_state.h"
 #include "servers/rendering/renderer_scene_cull.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -158,6 +159,16 @@ TEST_CASE("[RenderObjectDataTable] Capacity helper exact boundaries") {
 	CHECK(RenderObjectDataTable::capacity_for_limit(134217728u) == 134217728u);
 	CHECK(RenderObjectDataTable::capacity_for_limit(134217729u) == 0);
 	CHECK(RenderObjectDataTable::capacity_for_limit(UINT32_MAX) == 0);
+
+	// High-water off-by-one boundaries and limit overflow.
+	CHECK(RendererSceneCull::render_object_id_limit_for_high_water(0) == 1);
+	CHECK(RendererSceneCull::render_object_id_limit_for_high_water(3) == 4);
+	CHECK(RenderObjectDataTable::capacity_for_limit(RendererSceneCull::render_object_id_limit_for_high_water(3)) == 4);
+	CHECK(RendererSceneCull::render_object_id_limit_for_high_water(4) == 5);
+	CHECK(RenderObjectDataTable::capacity_for_limit(RendererSceneCull::render_object_id_limit_for_high_water(4)) == 8);
+	CHECK(RendererSceneCull::render_object_id_limit_for_high_water(UINT32_MAX - 1) == UINT32_MAX);
+	CHECK(RendererSceneCull::render_object_id_limit_for_high_water(UINT32_MAX) == 0);
+	CHECK(RenderObjectDataTable::capacity_for_limit(RendererSceneCull::render_object_id_limit_for_high_water(UINT32_MAX)) == 0);
 }
 
 TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
@@ -166,6 +177,7 @@ TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
 	CHECK(table.uploaded_bytes == 0);
 	CHECK(table.get_shadow_size() == 0);
 	CHECK_FALSE(table.has_dirty());
+	CHECK_FALSE(table.has_deferred_dirty());
 
 	table.grow_to_limit(16);
 	CHECK(table.get_shadow_size() == 0);
@@ -185,21 +197,23 @@ TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
 	CHECK(table.get_next_dirty_upload(first, count));
 	CHECK(first == 3);
 	CHECK(count == 1);
-	table.finish_dirty_upload(true, count);
+	table.finish_upload(true, count);
 	CHECK(table.upload_call_count == 1);
 	CHECK(table.uploaded_bytes == 16);
 	CHECK_FALSE(table.has_dirty());
+	CHECK_FALSE(table.get_next_dirty_upload(first, count));
+	CHECK(table.upload_call_count == 1);
+	CHECK(table.uploaded_bytes == 16);
 
 	table.mark_changed(1, Vector4i(9, 0, 0, 0), true);
 	table.mark_changed(6, Vector4i(0, 8, 0, 0), true);
 	CHECK(table.get_shadow_size() == 7);
 	CHECK(table.get_record(4) == Vector4i());
-	CHECK(table.get_shadow_size() == 7);
 	CHECK(table.get_next_dirty_upload(first, count));
 	CHECK(first == 1);
 	CHECK(count == 6);
 
-	table.finish_dirty_upload(false, count);
+	table.finish_upload(false, count);
 	CHECK(table.upload_call_count == 1);
 	CHECK(table.uploaded_bytes == 16);
 	CHECK(table.has_dirty());
@@ -212,12 +226,12 @@ TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
 	CHECK(table.get_full_upload_range(10, first, count));
 	CHECK(first == 1);
 	CHECK(count == 6);
-	table.finish_full_upload(false, count);
+	table.finish_upload(false, count);
 	CHECK(table.upload_call_count == 1);
 	CHECK(table.uploaded_bytes == 16);
 	CHECK(table.has_dirty());
 
-	table.finish_full_upload(true, count);
+	table.finish_upload(true, count);
 	CHECK(table.upload_call_count == 2);
 	CHECK(table.uploaded_bytes == 16 + 6 * 16);
 	CHECK_FALSE(table.has_dirty());
@@ -229,6 +243,120 @@ TEST_CASE("[RenderObjectDataTable] Shadow growth, dirty range, and uploads") {
 	table.mark_changed(6, Vector4i(), false);
 	CHECK(table.get_record(6) == Vector4i());
 	CHECK_FALSE(table.get_full_upload_range(10, first, count));
+
+	// UINT32_MAX and out-of-range IDs cannot be represented by a valid buffer.
+	const uint32_t shadow_size = table.get_shadow_size();
+	table.clear_dirty();
+	table.mark_changed(UINT32_MAX, Vector4i(99, 99, 99, 99), true);
+	table.mark_changed(RenderObjectDataTable::MAX_RECORDS, Vector4i(88, 88, 88, 88), true);
+	CHECK(table.get_shadow_size() == shadow_size);
+	CHECK_FALSE(table.has_dirty());
+	CHECK_FALSE(table.has_deferred_dirty());
+}
+
+TEST_CASE("[RenderObjectDataTable] Deferred callback changes and frame upload gate") {
+	RenderObjectDataTable table;
+	RenderObjectDataUploadGate gate;
+
+	// Main-thread changes can upload in frame 10.
+	table.mark_changed(2, Vector4i(10, 0, 0, 0), true, false, 9);
+	CHECK(table.has_dirty());
+	CHECK_FALSE(table.has_deferred_dirty());
+	CHECK(gate.can_upload(10));
+	CHECK_FALSE(gate.is_failed(10));
+	table.finish_upload(true, 1);
+	gate.record_attempt(10, true);
+	CHECK(table.upload_call_count == 1);
+	CHECK(table.uploaded_bytes == 16);
+
+	// Unchanged frame 11 does no upload and keeps exact counters.
+	CHECK_FALSE(table.has_dirty());
+	CHECK_FALSE(table.get_next_dirty_upload(table.dirty_min, table.dirty_max));
+	CHECK(gate.can_upload(11));
+	gate.record_attempt(11, true);
+	CHECK(table.upload_call_count == 1);
+	CHECK(table.uploaded_bytes == 16);
+
+	// Callback changes in frame 11 stay deferred even if another viewport renders.
+	table.mark_changed(2, Vector4i(20, 0, 0, 0), true, true, 11);
+	CHECK(table.has_deferred_dirty());
+	CHECK_FALSE(table.has_dirty());
+	CHECK(table.get_record(2) == Vector4i(10, 0, 0, 0));
+	table.promote_deferred_dirty(11);
+	CHECK(table.has_deferred_dirty());
+	CHECK_FALSE(gate.can_upload(11));
+
+	// Frame 12 promotes deferred changes and uploads them once.
+	table.promote_deferred_dirty(12);
+	CHECK_FALSE(table.has_deferred_dirty());
+	CHECK(table.has_dirty());
+	CHECK(table.get_record(2) == Vector4i(20, 0, 0, 0));
+	CHECK(gate.can_upload(12));
+	uint32_t first = 0;
+	uint32_t count = 0;
+	CHECK(table.get_next_dirty_upload(first, count));
+	CHECK(first == 2);
+	CHECK(count == 1);
+
+	// Failed upload retains dirty data, hides the view, and retries on a later frame.
+	RenderObjectDataViewState view_state;
+	view_state.set(RID::from_uint64(1), 8, true);
+	CHECK(view_state.has_buffer());
+	gate.record_attempt(12, false);
+	table.finish_upload(false, count);
+	CHECK(table.has_dirty());
+	CHECK(gate.is_failed(12));
+	CHECK_FALSE(gate.can_upload(12));
+	view_state.set(RID(), 0, false);
+	CHECK_FALSE(view_state.has_buffer());
+	CHECK_FALSE(view_state.get_buffer().is_valid());
+	CHECK(view_state.get_record_count() == 0);
+	CHECK(table.upload_call_count == 1);
+	CHECK(table.uploaded_bytes == 16);
+
+	CHECK_FALSE(gate.is_failed(13));
+	CHECK(gate.can_upload(13));
+	CHECK(table.get_next_dirty_upload(first, count));
+	table.finish_upload(true, count);
+	gate.record_attempt(13, true);
+	CHECK_FALSE(table.has_dirty());
+	CHECK(table.upload_call_count == 2);
+	CHECK(table.uploaded_bytes == 16 + 16);
+
+	// Unrequested frames never upload even with pending deferred work.
+	table.mark_changed(2, Vector4i(30, 0, 0, 0), true, true, 14);
+	table.promote_deferred_dirty(15);
+	CHECK(table.has_dirty());
+	CHECK(table.upload_call_count == 2);
+	CHECK(table.uploaded_bytes == 32);
+}
+
+TEST_CASE("[RenderObjectDataTable] View state and reflection probe exclusion") {
+	RenderObjectDataViewState state;
+	CHECK_FALSE(state.has_buffer());
+	CHECK_FALSE(state.get_buffer().is_valid());
+	CHECK(state.get_record_count() == 0);
+
+	RID buffer = RID::from_uint64(123);
+	state.set(buffer, 7, true);
+	CHECK(state.has_buffer());
+	CHECK(state.get_buffer() == buffer);
+	CHECK(state.get_record_count() == 7);
+
+	state.set(buffer, 7, false);
+	CHECK_FALSE(state.has_buffer());
+	CHECK_FALSE(state.get_buffer().is_valid());
+	CHECK(state.get_record_count() == 0);
+
+	state.set(RID(), 7, true);
+	CHECK_FALSE(state.has_buffer());
+	CHECK_FALSE(state.get_buffer().is_valid());
+	CHECK(state.get_record_count() == 0);
+
+	CHECK(render_object_data_view_requested(true, false, true));
+	CHECK_FALSE(render_object_data_view_requested(false, false, true));
+	CHECK_FALSE(render_object_data_view_requested(true, true, true));
+	CHECK_FALSE(render_object_data_view_requested(true, false, false));
 }
 
 TEST_CASE("[RendererSceneCull] Render object data pending, grouping, and release rules") {

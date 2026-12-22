@@ -143,12 +143,16 @@ bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_tempor
 void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	// JIC, should already have been cleared
 	if (render_buffers) {
+		if (RenderForwardClustered *renderer = RenderForwardClustered::get_singleton()) {
+			renderer->_unregister_render_object_data_view(render_buffers);
+		}
 		render_buffers->clear_context(RB_SCOPE_FORWARD_CLUSTERED);
 		render_buffers->clear_context(RB_SCOPE_SSDS);
 		render_buffers->clear_context(RB_SCOPE_SSIL);
 		render_buffers->clear_context(RB_SCOPE_SSAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_SSCS);
+		render_buffers = nullptr;
 	}
 
 	if (cluster_builder) {
@@ -181,6 +185,9 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderS
 
 	render_buffers = p_render_buffers;
 	ERR_FAIL_NULL(render_buffers);
+	if (RenderForwardClustered *renderer = RenderForwardClustered::get_singleton()) {
+		renderer->_register_render_object_data_view(render_buffers);
+	}
 
 	if (cluster_builder == nullptr) {
 		cluster_builder = memnew(ClusterBuilderRD);
@@ -1846,7 +1853,27 @@ uint32_t RenderForwardClustered::render_object_data_capacity_for_limit(uint32_t 
 }
 
 void RenderForwardClustered::render_object_data_changed(uint32_t p_render_object_id, const Vector4i &p_data, bool p_valid) {
-	render_object_data_table.mark_changed(p_render_object_id, p_data, p_valid);
+	uint64_t frame = RSG::rasterizer->get_frame_number();
+	render_object_data_table.mark_changed(p_render_object_id, p_data, p_valid, render_object_data_in_callbacks, frame);
+}
+
+void RenderForwardClustered::_register_render_object_data_view(RenderSceneBuffersRD *p_view) {
+	if (p_view) {
+		render_object_data_views.insert(p_view);
+	}
+}
+
+void RenderForwardClustered::_unregister_render_object_data_view(RenderSceneBuffersRD *p_view) {
+	if (p_view) {
+		render_object_data_views.erase(p_view);
+	}
+}
+
+void RenderForwardClustered::_process_compositor_effects_with_data_capture(RSE::CompositorEffectCallbackType p_type, const RenderDataRD *p_render_data) {
+	// Changes made from effect callbacks stay deferred until a later frame.
+	render_object_data_in_callbacks = true;
+	_process_compositor_effects(p_type, p_render_data);
+	render_object_data_in_callbacks = false;
 }
 
 bool RenderForwardClustered::_ensure_render_object_data_buffer(uint32_t p_record_limit, uint32_t p_capacity, RID &r_old_buffer) {
@@ -1885,12 +1912,12 @@ bool RenderForwardClustered::_ensure_render_object_data_buffer(uint32_t p_record
 				ERR_PRINT("Failed to upload render object data storage buffer.");
 			}
 			RD::get_singleton()->free_rid(new_buffer);
-			render_object_data_table.finish_full_upload(false, record_count);
+			render_object_data_table.finish_upload(false, record_count);
 			return false;
 		}
-		render_object_data_table.finish_full_upload(true, record_count);
+		render_object_data_table.finish_upload(true, record_count);
 	} else {
-		render_object_data_table.finish_full_upload(true, 0);
+		render_object_data_table.finish_upload(true, 0);
 	}
 
 	r_old_buffer = render_object_data_buffer;
@@ -1900,11 +1927,19 @@ bool RenderForwardClustered::_ensure_render_object_data_buffer(uint32_t p_record
 }
 
 void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_record_limit, bool p_requesting) {
+	uint64_t frame = RSG::rasterizer->get_frame_number();
+	render_object_data_table.promote_deferred_dirty(frame);
+
 	if (render_object_data_table.hook_received && p_record_limit != 0) {
 		render_object_data_table.grow_to_limit(p_record_limit);
 	}
 
 	if (!p_requesting) {
+		p_render_buffers->_set_render_object_data_state(RID(), 0, false);
+		return;
+	}
+
+	if (render_object_data_upload_gate.is_failed(frame)) {
 		p_render_buffers->_set_render_object_data_state(RID(), 0, false);
 		return;
 	}
@@ -1915,6 +1950,7 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 			render_object_data_capacity_error_logged = true;
 			ERR_PRINT("Render object data buffer capacity limit exceeded.");
 		}
+		render_object_data_upload_gate.record_attempt(frame, false);
 		p_render_buffers->_set_render_object_data_state(RID(), 0, false);
 		return;
 	}
@@ -1922,12 +1958,21 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 	RID old_buffer;
 	if (!render_object_data_buffer.is_valid() || capacity > render_object_data_capacity) {
 		if (!_ensure_render_object_data_buffer(p_record_limit, capacity, old_buffer)) {
+			render_object_data_upload_gate.record_attempt(frame, false);
 			p_render_buffers->_set_render_object_data_state(RID(), 0, false);
 			return;
 		}
+		if (old_buffer.is_valid()) {
+			// Expose the new RID through every other requesting view before old_buffer is freed.
+			for (RenderSceneBuffersRD *view : render_object_data_views) {
+				if (view != p_render_buffers.operator->() && view->get_render_object_data_buffer() == old_buffer) {
+					view->_set_render_object_data_state(render_object_data_buffer, render_object_data_capacity, true);
+				}
+			}
+		}
 	}
 
-	if (render_object_data_table.has_dirty()) {
+	if (render_object_data_table.has_dirty() && render_object_data_upload_gate.can_upload(frame)) {
 		uint32_t first_record = 0;
 		uint32_t record_count = 0;
 		if (render_object_data_table.get_next_dirty_upload(first_record, record_count)) {
@@ -1936,19 +1981,19 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 			const uint8_t *data = reinterpret_cast<const uint8_t *>(render_object_data_table.get_shadow_data() + first_record);
 			Error upload_err = RD::get_singleton()->buffer_update(render_object_data_buffer, offset, size, data);
 			bool success = upload_err == OK;
-			render_object_data_table.finish_dirty_upload(success, record_count);
+			render_object_data_table.finish_upload(success, record_count);
+			render_object_data_upload_gate.record_attempt(frame, success);
 			if (!success) {
 				if (!render_object_data_upload_error_logged) {
 					render_object_data_upload_error_logged = true;
 					ERR_PRINT("Failed to upload render object data storage buffer.");
 				}
-				if (old_buffer.is_valid()) {
-					RD::get_singleton()->free_rid(old_buffer);
-				}
 				p_render_buffers->_set_render_object_data_state(RID(), 0, false);
 				return;
 			}
 		}
+	} else if (render_object_data_upload_gate.can_upload(frame)) {
+		render_object_data_upload_gate.record_attempt(frame, true);
 	}
 
 	p_render_buffers->_set_render_object_data_state(render_object_data_buffer, render_object_data_capacity, true);
@@ -2100,6 +2145,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_ssil = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssil_enabled(p_render_data->environment);
 	bool using_motion_pass = rb_data.is_valid() && using_upscaling;
 	bool render_object_id = (ce_needs_render_object_id || ce_needs_render_object_data) && !is_reflection_probe && rb_data.is_valid();
+	bool render_object_data = render_object_data_view_requested(ce_needs_render_object_data, is_reflection_probe, rb_data.is_valid());
 	if (rb_data.is_valid()) {
 		rb_data->set_render_object_id_enabled(render_object_id);
 	}
@@ -2455,7 +2501,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 
-	_update_render_object_data(rb, p_render_data->render_object_id_limit, ce_needs_render_object_data && render_object_id);
+	_update_render_object_data(rb, p_render_data->render_object_id_limit, render_object_data);
 
 	{
 		if (ce_pre_opaque_resolved_color) {
@@ -2469,7 +2515,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 
 		RENDER_TIMESTAMP("Process Pre Opaque Compositor Effects");
-		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE, p_render_data);
+		_process_compositor_effects_with_data_capture(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE, p_render_data);
 	}
 
 	RID normal_roughness_views[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -2584,7 +2630,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 
 		RENDER_TIMESTAMP("Process Post Opaque Compositor Effects");
-		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, p_render_data);
+		_process_compositor_effects_with_data_capture(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, p_render_data);
 	}
 
 	if (debug_voxelgis) {
@@ -2646,7 +2692,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	{
 		RENDER_TIMESTAMP("Process Post Sky Compositor Effects");
 		// Don't need to check for depth or color resolve here, we've already triggered it.
-		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SKY, p_render_data);
+		_process_compositor_effects_with_data_capture(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SKY, p_render_data);
 	}
 
 	if (using_separate_specular) {
@@ -2722,7 +2768,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 
 		RENDER_TIMESTAMP("Process Pre Transparent Compositor Effects");
-		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT, p_render_data);
+		_process_compositor_effects_with_data_capture(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT, p_render_data);
 	}
 
 	RENDER_TIMESTAMP("Render 3D Transparent Pass");
@@ -2790,7 +2836,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	{
 		RENDER_TIMESTAMP("Process Post Transparent Compositor Effects");
-		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, p_render_data);
+		_process_compositor_effects_with_data_capture(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, p_render_data);
 	}
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {
@@ -5670,6 +5716,7 @@ RenderForwardClustered::~RenderForwardClustered() {
 	}
 #endif
 
+	render_object_data_views.clear();
 	if (render_object_data_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(render_object_data_buffer);
 		render_object_data_buffer = RID();
@@ -5711,5 +5758,9 @@ RenderForwardClustered::~RenderForwardClustered() {
 	while (sdfgi_framebuffer_size_cache.begin()) {
 		RD::get_singleton()->free_rid(sdfgi_framebuffer_size_cache.begin()->value);
 		sdfgi_framebuffer_size_cache.remove(sdfgi_framebuffer_size_cache.begin());
+	}
+
+	if (singleton == this) {
+		singleton = nullptr;
 	}
 }

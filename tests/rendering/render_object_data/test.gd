@@ -2,12 +2,16 @@ extends Node
 
 const SIZE := 64
 const EFFECT_SCRIPT := preload("res://effect.gd")
+const ERROR_LOGGER := preload("res://error_logger.gd")
 
 var failures := 0
 var views: Array[Dictionary] = []
+var _error_logger: Logger = null
 
 
 func _ready() -> void:
+	_error_logger = ERROR_LOGGER.new()
+	OS.add_logger(_error_logger)
 	_run.call_deferred()
 
 
@@ -113,21 +117,16 @@ func _read_all(effect: CompositorEffect) -> Dictionary:
 	}
 
 
-func _verify_compute(effect: CompositorEffect, size: Vector2i = Vector2i(SIZE, SIZE), require_nonzero: bool = true) -> Dictionary:
-	_check(effect.compute_error.is_empty(), "compute shader error: " + effect.compute_error)
-	_check(effect.compute_dispatches > 0, "compute shader never dispatched")
-	var id_data: PackedByteArray = effect.last_id_data
-	var compute_data: PackedByteArray = effect.last_compute
-	var buffer: PackedByteArray = effect.last_buffer
+func _verify_compute_data(id_data: PackedByteArray, compute_data: PackedByteArray, buffer: PackedByteArray, size: Vector2i = Vector2i(SIZE, SIZE), require_nonzero: bool = true, label: String = "") -> Dictionary:
 	var stats := { "zero": 0, "nonzero": 0, "max_id": 0, "checked": 0 }
 	if id_data.size() != size.x * size.y * 4:
-		_check(false, "ID texture readback size mismatch")
+		_check(false, label + " ID texture readback size mismatch")
 		return stats
 	if compute_data.size() != size.x * size.y * 16:
-		_check(false, "compute output size mismatch")
+		_check(false, label + " compute output size mismatch")
 		return stats
 	if buffer.is_empty():
-		_check(false, "buffer readback empty during compute verification")
+		_check(false, label + " buffer readback empty during compute verification")
 		return stats
 	var mismatches := 0
 	for y in size.y:
@@ -149,10 +148,23 @@ func _verify_compute(effect: CompositorEffect, size: Vector2i = Vector2i(SIZE, S
 				mismatches += 1
 			if id == 0 and (out[0] != 0 or out[1] != 0 or out[2] != 0 or out[3] != 0):
 				mismatches += 1
-	_check(mismatches == 0, "compute lookup mismatched buffer records at " + str(mismatches) + " pixels")
+	_check(mismatches == 0, label + " compute lookup mismatched buffer records at " + str(mismatches) + " pixels")
 	if require_nonzero:
-		_check(stats.nonzero > 0, "expected at least one nonzero render object ID pixel")
+		_check(stats.nonzero > 0, label + " expected at least one nonzero render object ID pixel")
 	return stats
+
+
+func _verify_compute(effect: CompositorEffect, size: Vector2i = Vector2i(SIZE, SIZE), require_nonzero: bool = true) -> Dictionary:
+	_check(effect.compute_error.is_empty(), "compute shader error: " + effect.compute_error)
+	_check(effect.compute_dispatches > 0, "compute shader never dispatched")
+	return _verify_compute_data(effect.last_id_data, effect.readback_compute, effect.last_buffer, size, require_nonzero)
+
+
+func _verify_compute_layers(effect: CompositorEffect, size: Vector2i = Vector2i(SIZE, SIZE), require_nonzero: bool = true) -> void:
+	_check(effect.compute_error.is_empty(), "compute shader error: " + effect.compute_error)
+	_check(effect.compute_dispatches >= 2, "multiview compute shader must dispatch per layer")
+	_verify_compute_data(effect.last_layer0, effect.readback_compute_layer0, effect.last_buffer, size, require_nonzero, "multiview layer 0")
+	_verify_compute_data(effect.last_layer1, effect.readback_compute_layer1, effect.last_buffer, size, require_nonzero, "multiview layer 1")
 
 
 func _make_effect(callback_type: int, needs_data: bool = false, needs_id: bool = false, compute: bool = false, manual: bool = false) -> CompositorEffect:
@@ -231,14 +243,18 @@ func _destroy_view(view: Dictionary) -> void:
 	await _wait_frames(1)
 
 
-func _any_pixel_with_id(id_data: PackedByteArray, id: int, size: Vector2i = Vector2i(SIZE, SIZE)) -> bool:
+func _first_pixel_with_id(id_data: PackedByteArray, id: int, size: Vector2i = Vector2i(SIZE, SIZE)) -> Vector2i:
 	if id_data.is_empty():
-		return false
+		return Vector2i(-1, -1)
 	for y in size.y:
 		for x in size.x:
 			if _pixel_id(id_data, x, y, size) == id:
-				return true
-	return false
+				return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+
+func _any_pixel_with_id(id_data: PackedByteArray, id: int, size: Vector2i = Vector2i(SIZE, SIZE)) -> bool:
+	return _first_pixel_with_id(id_data, id, size).x >= 0
 
 
 func _run() -> void:
@@ -246,21 +262,28 @@ func _run() -> void:
 	await _test_data_request_layout_and_setters()
 	await _test_growth_and_uniform_sets()
 	await _test_callback_stages_msaa_preserved_color()
+	await _test_id_only_stages()
 	await _test_groups_pending_and_gpu_state()
+	await _test_particle_compute_lookup()
 	await _test_multi_viewport_and_lifecycle()
 	await _test_update_latency()
+	await _test_update_latency_multi_viewport()
 	await _test_multiview()
 	await _test_reflection_probe()
 	for view in views.duplicate():
 		await _destroy_view(view)
 	await _wait_frames(2)
 
-	if failures == 0:
+	var engine_errors: Array[String] = _error_logger.get_errors()
+	for engine_error in engine_errors:
+		printerr("ENGINE ERROR: ", engine_error)
+	OS.remove_logger(_error_logger)
+	if failures != 0 or not engine_errors.is_empty():
+		printerr("Render Object Data test failed with ", failures, " failure(s) and ", engine_errors.size(), " engine error(s).")
+		get_tree().quit(1)
+	else:
 		print("Render Object Data test passed.")
 		get_tree().quit(0)
-	else:
-		printerr("Render Object Data test failed with ", failures, " failure(s).")
-		get_tree().quit(1)
 
 
 func _test_disabled_requests() -> void:
@@ -284,6 +307,19 @@ func _test_disabled_requests() -> void:
 	_check(effect.record_count == 0, "record count must stay 0 with ID-only request")
 	_check(not effect.data_buffer.is_valid(), "data buffer RID must stay empty with ID-only request")
 
+	effect.needs_render_object_data = true
+	await _wait_frames(3)
+	await _read_all(effect)
+	_check(effect.has_id_texture and effect.has_data_buffer, "combined ID and data request must expose both buffers")
+
+	effect.needs_render_object_data = false
+	await _wait_frames(3)
+	await _read_all(effect)
+	_check(effect.has_id_texture, "clearing data request while ID request stays enabled must keep ID texture")
+	_check(not effect.has_data_buffer, "clearing data request while ID request stays enabled must hide data buffer")
+	_check(effect.record_count == 0, "clearing data request with ID request remaining must report 0 records")
+	_check(not effect.data_buffer.is_valid(), "clearing data request with ID request remaining must return empty RID")
+
 	effect.needs_render_object_id = false
 	await _wait_frames(3)
 	await _read_all(effect)
@@ -296,8 +332,7 @@ func _test_data_request_layout_and_setters() -> void:
 	var view := _create_view()
 	var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, true, false, true)
 	var mesh := _add_mesh(view)
-	var hidden := _add_mesh(view, Vector3(2, 0, 0))
-	hidden.visible = false
+	var never_set_mesh := _add_mesh(view, Vector3(1.5, 0, 0), false, 0.8)
 	await _wait_frames(4)
 
 	var state := await _read_all(effect)
@@ -307,13 +342,13 @@ func _test_data_request_layout_and_setters() -> void:
 	_check((effect.record_count & (effect.record_count - 1)) == 0, "record count must be a power of two")
 	_check(effect.data_buffer.is_valid(), "data buffer RID must be valid")
 	var render_id := RenderingServer.instance_get_render_object_id(mesh.get_instance())
-	var hidden_id := RenderingServer.instance_get_render_object_id(hidden.get_instance())
-	_check(render_id != 0 and hidden_id != 0 and render_id != hidden_id, "active meshes must have distinct nonzero IDs")
-	_check(effect.record_count >= maxi(render_id, hidden_id) + 1, "record count must cover max live ID + 1")
+	var never_set_id := RenderingServer.instance_get_render_object_id(never_set_mesh.get_instance())
+	_check(render_id != 0 and never_set_id != 0 and render_id != never_set_id, "active meshes must have distinct nonzero IDs")
+	_check(effect.record_count >= maxi(render_id, never_set_id) + 1, "record count must cover max live ID + 1")
 	_check(effect.last_buffer.size() == effect.record_count * 16, "buffer readback size must match record count")
 	_check_record(effect.last_buffer, 0, Vector4i(), "record 0 must be zero")
 	_check_record(effect.last_buffer, render_id, Vector4i(), "never-set active record must be zero")
-	_check_record(effect.last_buffer, hidden_id, Vector4i(), "never-set hidden active record must be zero")
+	_check_record(effect.last_buffer, never_set_id, Vector4i(), "never-set visible active record must be zero")
 
 	# Property forwarding, cached getter divergence, and direct RenderingServer writes.
 	mesh.render_object_data = Vector4i(7, 8, 9, 10)
@@ -338,10 +373,12 @@ func _test_data_request_layout_and_setters() -> void:
 	await _wait_frames(2)
 	state = await _read_all(effect)
 	_check_record(state.buffer, render_id, bit_pattern, "buffer must preserve unsigned 32-bit bit patterns")
-	var max_id := maxi(render_id, hidden_id)
-	_check(effect.record_count > max_id + 1 or max_id == effect.record_count - 1, "record count boundary check")
 	var stats := _verify_compute(effect)
 	_check(stats.max_id >= render_id, "compute lookup must observe the active mesh ID")
+	var never_set_pixel := _first_pixel_with_id(effect.last_id_data, never_set_id)
+	_check(never_set_pixel.x >= 0, "never-set active mesh must appear in the ID texture")
+	if never_set_pixel.x >= 0:
+		_check(_pixel_compute(effect.last_compute, never_set_pixel.x, never_set_pixel.y, Vector2i(SIZE, SIZE)) == [0, 0, 0, 0], "compute lookup for never-set active group must read zero")
 	var center := _pixel_compute(effect.last_compute, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE))
 	_check(not center.is_empty(), "compute center pixel missing")
 	if not center.is_empty():
@@ -384,7 +421,9 @@ func _test_growth_and_uniform_sets() -> void:
 	var raw_instances: Array[RID] = []
 	var expected := { mesh_id: Vector4i(41, 42, 43, 44) }
 	var never_set_ids: Array[int] = []
-	var grow_count := before_capacity * 2
+	# Keep C + 1 new live groups so the total live group count exceeds the old
+	# capacity and high water must grow regardless of the allocator free list.
+	var grow_count := before_capacity + 1
 	for i in grow_count:
 		var raw := RenderingServer.instance_create()
 		RenderingServer.instance_set_base(raw, raw_mesh.get_rid())
@@ -407,6 +446,8 @@ func _test_growth_and_uniform_sets() -> void:
 	var new_rid: RID = effect_cache.data_buffer
 	var after_capacity: int = effect_cache.record_count
 	_check(after_capacity > before_capacity, "buffer capacity must grow after exceeding the record limit")
+	_check(after_capacity >= before_capacity * 2, "grown capacity must at least double")
+	_check((after_capacity & (after_capacity - 1)) == 0, "grown capacity must remain a power of two")
 	_check(new_rid != old_rid, "capacity growth must expose a new buffer RID")
 	_check(effect_manual.data_buffer == new_rid, "all requesting views must observe the same new global buffer RID")
 	_check(effect_cache.previous_data_buffer == old_rid, "growth must replace the previous buffer RID")
@@ -539,6 +580,70 @@ func _test_callback_stages_msaa_preserved_color() -> void:
 	_check(_pixel_compute(post_trans_eff.last_compute, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == _vec_u32(transparent_value), "MSAA data lookup must use resolved transparent ID")
 	view.viewport.msaa_3d = Viewport.MSAA_DISABLED
 	await _destroy_view(view)
+
+
+func _test_id_only_stages() -> void:
+	var view := _create_view()
+	var pre_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_OPAQUE, false, true, false)
+	var post_opaque_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_OPAQUE, false, true, false)
+	var post_sky_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_SKY, false, true, false)
+	var pre_trans_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT, false, true, false)
+	var post_trans_eff := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, false, true, false)
+	var opaque := _add_mesh(view, Vector3.ZERO, false)
+	var transparent := _add_mesh(view, Vector3.ZERO, true)
+	await _wait_frames(4)
+	var opaque_id := RenderingServer.instance_get_render_object_id(opaque.get_instance())
+	var transparent_id := RenderingServer.instance_get_render_object_id(transparent.get_instance())
+	await _read_all(pre_eff)
+	_verify_compute_disabled_idonly(pre_eff)
+	_check(opaque_id != 0 and transparent_id != 0 and opaque_id != transparent_id, "ID-only opaque and transparent groups must have distinct IDs")
+
+	var effects := [pre_eff, post_opaque_eff, post_sky_eff, pre_trans_eff, post_trans_eff]
+	for effect in effects:
+		effect.readback_buffer_requested = true
+		effect.readback_id_requested = true
+	var waited := 0
+	while waited < 120:
+		var pending := false
+		for effect in effects:
+			if effect.readback_buffer_requested or effect.readback_id_requested:
+				pending = true
+		if not pending:
+			break
+		await get_tree().process_frame
+		waited += 1
+	await _wait_frames(1)
+
+	for effect in effects:
+		_check(effect.has_id_texture, "ID-only stage effect must have an ID texture")
+		_check(not effect.has_data_buffer, "ID-only stage effect must not expose a data buffer")
+		_check(effect.record_count == 0, "ID-only stage effect must report 0 records")
+		_check(not effect.data_buffer.is_valid(), "ID-only stage effect must return an empty data buffer RID")
+	_check(_pixel_id(pre_eff.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == 0, "ID-only PRE_OPAQUE must see cleared IDs")
+	for effect in [post_opaque_eff, post_sky_eff, pre_trans_eff]:
+		_check(_pixel_id(effect.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == opaque_id, "ID-only stage must see opaque ID")
+	_check(_pixel_id(post_trans_eff.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == transparent_id, "ID-only POST_TRANSPARENT must see transparent ID")
+
+	# MSAA sample-0 resolve still works for ID-only effects across stages.
+	opaque.rotation_degrees = Vector3(0, 20, 25)
+	transparent.rotation_degrees = Vector3(0, 20, 25)
+	view.viewport.msaa_3d = Viewport.MSAA_2X
+	await _wait_frames(4)
+	for effect in [post_opaque_eff, post_trans_eff]:
+		effect.readback_id_requested = true
+		_check(await _wait_flag(effect, "readback_id_requested"), "ID-only MSAA readback did not complete")
+		_check(not effect.has_data_buffer and effect.record_count == 0 and not effect.data_buffer.is_valid(), "ID-only MSAA view must keep data accessors unavailable")
+	_check(_pixel_id(post_opaque_eff.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == opaque_id, "ID-only MSAA POST_OPAQUE must resolve opaque ID")
+	_check(_pixel_id(post_trans_eff.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == transparent_id, "ID-only MSAA POST_TRANSPARENT must resolve transparent ID")
+	view.viewport.msaa_3d = Viewport.MSAA_DISABLED
+	await _destroy_view(view)
+
+
+func _verify_compute_disabled_idonly(effect: CompositorEffect) -> void:
+	_check(effect.has_id_texture, "ID-only effect must expose ID texture")
+	_check(not effect.has_data_buffer, "ID-only effect must not expose data buffer")
+	_check(effect.record_count == 0, "ID-only effect must report 0 records")
+	_check(not effect.data_buffer.is_valid(), "ID-only effect must return empty data buffer RID")
 
 
 func _test_groups_pending_and_gpu_state() -> void:
@@ -766,6 +871,45 @@ func _test_groups_pending_and_gpu_state() -> void:
 	await _destroy_view(view)
 
 
+func _test_particle_compute_lookup() -> void:
+	var view := _create_view()
+	var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, true, false, true)
+	await _wait_frames(3)
+	var particles := GPUParticles3D.new()
+	particles.amount = 16
+	particles.lifetime = 4.0
+	particles.preprocess = 1.0
+	particles.randomness = 0.0
+	particles.explosiveness = 0.0
+	particles.emitting = true
+	var particle_mesh := BoxMesh.new()
+	particle_mesh.size = Vector3(0.6, 0.6, 0.6)
+	particles.draw_pass_1 = particle_mesh
+	var particle_process := ParticleProcessMaterial.new()
+	particle_process.gravity = Vector3.ZERO
+	particle_process.initial_velocity_min = 0.0
+	particle_process.initial_velocity_max = 0.0
+	particle_process.scale_min = 1.0
+	particle_process.scale_max = 1.0
+	particles.process_material = particle_process
+	view.viewport.add_child(particles)
+	await _wait_frames(4)
+	var particle_id := RenderingServer.instance_get_render_object_id(particles.get_instance())
+	var particle_value := Vector4i(431, 432, 433, 434)
+	particles.render_object_data = particle_value
+	await _wait_frames(4)
+	_check(particle_id != 0, "particle instance must have a render object ID")
+	_check(RenderingServer.instance_get_render_object_data(particles.get_instance()) == particle_value, "particle instance shared record must be set")
+	var state := await _read_all(effect)
+	var particle_pixel := _first_pixel_with_id(state.id, particle_id)
+	_check(particle_pixel.x >= 0, "particle pixels must resolve to their parent render object ID")
+	if particle_pixel.x >= 0:
+		_check(_pixel_compute(effect.readback_compute, particle_pixel.x, particle_pixel.y, Vector2i(SIZE, SIZE)) == _vec_u32(particle_value), "particle pixel compute lookup must read the parent record")
+	_check_record(state.buffer, particle_id, particle_value, "particle parent record must be uploaded")
+	_verify_compute(effect)
+	await _destroy_view(view)
+
+
 func _test_multi_viewport_and_lifecycle() -> void:
 	var view_a := _create_view()
 	var view_b := _create_view()
@@ -797,6 +941,7 @@ func _test_multi_viewport_and_lifecycle() -> void:
 	_check_record(buffer_a, id_b, value_b2, "viewport A readback must see viewport B data update")
 
 	# Disable data request for view A only while view B keeps requesting.
+	var shared_rid: RID = eff_b.data_buffer
 	eff_a.needs_render_object_data = false
 	await _wait_frames(3)
 	await _read_all(eff_a)
@@ -805,8 +950,7 @@ func _test_multi_viewport_and_lifecycle() -> void:
 	_check(not eff_a.data_buffer.is_valid(), "view A data buffer RID must be empty when disabled")
 	_check(eff_a.record_count == 0, "view A record count must be 0 when disabled")
 	_check(eff_b.has_data_buffer, "view B must keep data access while A is disabled")
-	_check(eff_b.data_buffer == eff_a.previous_data_buffer or eff_b.data_buffer.is_valid(), "view B must expose valid shared buffer")
-	var shared_rid: RID = eff_b.data_buffer
+	_check(eff_b.data_buffer == shared_rid, "view B must keep exposing the saved shared buffer RID")
 	var value_b3 := Vector4i(531, 532, 533, 534)
 	mesh_b.render_object_data = value_b3
 	await _wait_frames(2)
@@ -888,7 +1032,7 @@ func _test_multi_viewport_and_lifecycle() -> void:
 	var old_capacity: int = eff_a2.record_count
 	var raw_mesh := BoxMesh.new()
 	var raw_instances: Array[RID] = []
-	for i in old_capacity * 2:
+	for i in old_capacity + 1:
 		var raw := RenderingServer.instance_create()
 		RenderingServer.instance_set_base(raw, raw_mesh.get_rid())
 		raw_instances.append(raw)
@@ -897,7 +1041,10 @@ func _test_multi_viewport_and_lifecycle() -> void:
 	await _read_all(eff_b)
 	_check(eff_a2.data_buffer == eff_b.data_buffer, "both viewports must observe same new buffer after growth")
 	_check(eff_b.data_buffer != old_global_rid, "growth with multiple viewports must replace global buffer RID")
+	_check(eff_a2.previous_data_buffer == old_global_rid, "view A must observe replacement of the old RID")
+	_check(eff_b.previous_data_buffer == old_global_rid, "view B must observe replacement of the old RID")
 	_check(eff_b.record_count > old_capacity, "growth with multiple viewports must increase capacity")
+	_check((eff_b.record_count & (eff_b.record_count - 1)) == 0, "multi-viewport grown capacity must be a power of two")
 	_check_record(eff_a2.last_buffer, id_a2, value_a2, "existing record must survive multi-viewport growth")
 	_check_record(eff_b.last_buffer, id_a2, value_a2, "other viewport must see existing record after growth")
 	for raw in raw_instances:
@@ -948,6 +1095,42 @@ func _test_update_latency() -> void:
 	# Clean up remaining scripts/effects from destroyed view have no callbacks; nothing else to free.
 
 
+func _test_update_latency_multi_viewport() -> void:
+	var view_setter := _create_view()
+	var view_reader := _create_view()
+	var setter_eff := _add_effect(view_setter, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_OPAQUE, true, false, false)
+	var reader_eff := _add_effect(view_reader, CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_OPAQUE, true, false, false)
+	var setter_mesh := _add_mesh(view_setter)
+	var _reader_mesh := _add_mesh(view_reader)
+	reader_eff.observe_setter_effect = setter_eff
+	await _wait_frames(5)
+	var setter_mesh_id := RenderingServer.instance_get_render_object_id(setter_mesh.get_instance())
+	var value_b := Vector4i(631, 632, 633, 634)
+	var value_c := Vector4i(641, 642, 643, 644)
+	setter_mesh.render_object_data = value_b
+	RenderingServer.force_sync()
+	await _wait_frames(3)
+	var buffer := await _read_buffer(reader_eff)
+	_check_record(buffer, setter_mesh_id, value_b, "second viewport reader must see pre-frame data before setter frame")
+
+	setter_eff.setter_instance = setter_mesh.get_instance()
+	setter_eff.setter_value = value_c
+	setter_eff.setter_on_post_opaque_armed = true
+	reader_eff.readback_buffer_requested = true
+	var waited := 0
+	while reader_eff.readback_buffer_requested and waited < 120:
+		await get_tree().process_frame
+		waited += 1
+	_check(not reader_eff.readback_buffer_requested, "same-frame multi-viewport readback did not complete")
+	_check(setter_eff.setter_calls == 1, "first viewport POST_OPAQUE setter must run once")
+	_check(reader_eff.observed_setter_calls == 1, "first viewport must render before the second viewport in the same frame")
+	_check_record(reader_eff.last_buffer, setter_mesh_id, value_b, "later viewport in frame N must not see callback change from frame N")
+	buffer = await _read_buffer(reader_eff)
+	_check_record(buffer, setter_mesh_id, value_c, "later viewport must see callback change at PRE_OPAQUE of frame N+1")
+	await _destroy_view(view_reader)
+	await _destroy_view(view_setter)
+
+
 func _test_multiview() -> void:
 	var view := _create_view()
 	var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, true, false, true)
@@ -979,6 +1162,9 @@ func _test_multiview() -> void:
 	_check(effect.last_layer1.size() == SIZE * SIZE * 4, "multiview layer 1 ID readback size")
 	_check(_pixel_id(effect.last_layer0, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == mesh_id, "multiview layer 0 must contain mesh ID")
 	_check(_pixel_id(effect.last_layer1, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == mesh_id, "multiview layer 1 must contain mesh ID")
+	_verify_compute_layers(effect)
+	_check(_pixel_compute(effect.last_compute_layer0, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == _vec_u32(value), "multiview layer 0 compute must read the shared record")
+	_check(_pixel_compute(effect.last_compute_layer1, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == _vec_u32(value), "multiview layer 1 compute must read the shared record")
 	var buffer := await _read_buffer(effect)
 	_check_record(buffer, mesh_id, value, "single shared data buffer must serve multiview layers")
 	await _destroy_view(view)
@@ -991,14 +1177,19 @@ func _test_reflection_probe() -> void:
 	await _wait_frames(4)
 	var value := Vector4i(801, 802, 803, 804)
 	mesh.render_object_data = value
+	await _wait_frames(2)
+	var callbacks_before: int = effect.callback_count
 	var probe := ReflectionProbe.new()
 	probe.size = Vector3(4, 4, 4)
 	probe.update_mode = ReflectionProbe.UPDATE_ALWAYS
 	view.viewport.add_child(probe)
 	await _wait_frames(5)
+	var callbacks_during: int = effect.callback_count - callbacks_before
 	var id := RenderingServer.instance_get_render_object_id(mesh.get_instance())
 	await _read_all(effect)
 	_check(effect.has_data_buffer and effect.has_id_texture, "main view must keep data access with reflection probe present")
+	_check(effect.has_data_buffer and effect.record_count > 0 and effect.data_buffer.is_valid(), "main view accessors must stay valid with reflection probe present")
+	_check(callbacks_during >= 4 and callbacks_during <= 6, "reflection probe faces must not invoke compositor effect callbacks (observed " + str(callbacks_during) + " main-view callbacks)")
 	_check_record(effect.last_buffer, id, value, "main view buffer record must remain correct with reflection probe")
 	var buffer := await _read_buffer(effect)
 	_check_record(buffer, id, value, "reflection probe must not clear or corrupt shared data uploads")

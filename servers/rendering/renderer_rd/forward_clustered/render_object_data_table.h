@@ -31,35 +31,68 @@
 #pragma once
 
 #include "core/math/vector4i.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/typedefs.h"
 
 // CPU-side dense shadow table and dirty range tracking for the Forward+
 // render object data storage buffer.
 struct RenderObjectDataTable {
+	// Limits whose next power-of-two capacity exceeds this many records are
+	// rejected, so IDs at or above this bound cannot be represented.
+	static constexpr uint32_t MAX_RECORDS = 1u << 27;
+
 	LocalVector<Vector4i> shadow;
+	HashMap<uint32_t, Vector4i> deferred_changes;
 	uint32_t dirty_min = UINT32_MAX;
 	uint32_t dirty_max = 0;
+	uint64_t deferred_frame = 0;
 	bool hook_received = false;
 	uint64_t upload_call_count = 0;
 	uint64_t uploaded_bytes = 0;
 
 	static uint32_t capacity_for_limit(uint32_t p_limit);
 
-	void mark_changed(uint32_t p_id, const Vector4i &p_data, bool p_valid);
+	void mark_changed(uint32_t p_id, const Vector4i &p_data, bool p_valid, bool p_defer = false, uint64_t p_frame = 0);
+	void promote_deferred_dirty(uint64_t p_current_frame, bool p_force = false);
 	void grow_to_limit(uint32_t p_limit);
 
 	bool has_dirty() const { return dirty_min <= dirty_max && dirty_min != UINT32_MAX; }
 	uint32_t get_dirty_min() const { return dirty_min; }
 	uint32_t get_dirty_max() const { return dirty_max; }
+	bool has_deferred_dirty() const { return !deferred_changes.is_empty(); }
 	void clear_dirty();
 
 	bool get_next_dirty_upload(uint32_t &r_first_record, uint32_t &r_record_count) const;
 	bool get_full_upload_range(uint32_t p_shadow_limit, uint32_t &r_first_record, uint32_t &r_record_count) const;
-	void finish_dirty_upload(bool p_success, uint32_t p_record_count);
-	void finish_full_upload(bool p_success, uint32_t p_record_count);
+	void finish_upload(bool p_success, uint32_t p_record_count);
 
 	Vector4i get_record(uint32_t p_id) const { return p_id < shadow.size() ? shadow[p_id] : Vector4i(); }
 	uint32_t get_shadow_size() const { return shadow.size(); }
 	const Vector4i *get_shadow_data() const { return shadow.ptr(); }
+
+private:
+	void _apply_change(uint32_t p_id, const Vector4i &p_data, bool p_valid);
 };
+
+// Frame-scoped upload gate: dirty uploads occur at most once per frame, and a
+// failed attempt waits until a later frame before retrying.
+struct RenderObjectDataUploadGate {
+	uint64_t last_upload_frame = 0;
+	uint64_t failed_frame = 0;
+
+	bool can_upload(uint64_t p_frame) const { return p_frame != 0 && last_upload_frame != p_frame; }
+	bool is_failed(uint64_t p_frame) const { return p_frame != 0 && failed_frame == p_frame; }
+	void record_attempt(uint64_t p_frame, bool p_success) {
+		last_upload_frame = p_frame;
+		if (!p_success) {
+			failed_frame = p_frame;
+		}
+	}
+};
+
+// Reflection probes never expose render object data, and views without a valid
+// Forward+ render buffer cannot request it.
+inline bool render_object_data_view_requested(bool p_needs_data, bool p_is_reflection_probe, bool p_render_buffer_valid) {
+	return p_needs_data && !p_is_reflection_probe && p_render_buffer_valid;
+}

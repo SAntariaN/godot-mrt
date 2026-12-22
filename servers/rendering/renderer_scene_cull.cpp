@@ -564,9 +564,13 @@ void RendererSceneCull::_notify_render_object_data_changed(uint32_t p_render_obj
 	}
 }
 
-uint32_t RendererSceneCull::_get_render_object_id_limit() const {
-	uint64_t limit64 = uint64_t(render_object_id_allocator.get_id_high_water()) + 1;
+uint32_t RendererSceneCull::render_object_id_limit_for_high_water(uint32_t p_high_water) {
+	uint64_t limit64 = uint64_t(p_high_water) + 1;
 	return limit64 <= UINT32_MAX ? uint32_t(limit64) : 0;
+}
+
+uint32_t RendererSceneCull::_get_render_object_id_limit() const {
+	return render_object_id_limit_for_high_water(render_object_id_allocator.get_id_high_water());
 }
 
 void RendererSceneCull::_set_instance_object_id(Instance *p_instance, ObjectID p_object_id) {

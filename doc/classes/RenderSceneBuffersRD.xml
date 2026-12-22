@@ -115,6 +115,22 @@
 				When the buffer RID changes after growth, old uniform sets built with the old RID become immediately invalid ([method RenderingDevice.uniform_set_is_valid] returns [code]false[/code]). Effects using [UniformSetCacheRD] should build their storage-buffer [RDUniform] from this method every frame and call [method UniformSetCacheRD.get_cache]; no manual RID tracking is needed. Effects creating uniform sets manually with [method RenderingDevice.uniform_set_create] must rebuild when this RID changes or the old set is invalid, and must never call [method RenderingDevice.free_rid] on an invalidated old set. Always guard cleanup frees of manual uniform sets with [method RenderingDevice.uniform_set_is_valid].
 				Readback with [method RenderingDevice.buffer_get_data] is render-thread-only. Call it inside a compositor callback or through [method RenderingServer.call_on_render_thread]; calling it from the main thread returns an empty array.
 				This feature is Forward+ only. Reflection probes and views without an enabled effect requesting [member CompositorEffect.needs_render_object_data] report no data buffer.
+
+				Storage-buffer compute shader usage example:
+				[codeblock]
+				layout(set = 1, binding = 0) uniform usampler2D render_object_id_sampler;
+				layout(std430, set = 1, binding = 1) readonly buffer RenderObjectData {
+				    uvec4 records[];
+				} object_data;
+
+				uvec4 get_object_data(ivec2 coord) {
+				    uint id = texelFetch(render_object_id_sampler, coord, 0).r;
+				    // The buffer covers every render object ID in the current ID texture.
+				    // Background ID 0 maps to the zero record.
+				    return object_data.records[id];
+				}
+				[/codeblock]
+				Effects bind the data buffer as read-only. Readback with [method RenderingDevice.buffer_get_data] is render-thread-only; call it inside a compositor callback or through [method RenderingServer.call_on_render_thread], not from the main thread.
 			</description>
 		</method>
 		<method name="get_render_object_data_record_count" qualifiers="const">

@@ -49,9 +49,28 @@ uint32_t RenderObjectDataTable::capacity_for_limit(uint32_t p_limit) {
 	return uint32_t(capacity);
 }
 
-void RenderObjectDataTable::mark_changed(uint32_t p_id, const Vector4i &p_data, bool p_valid) {
-	hook_received = true;
+void RenderObjectDataTable::mark_changed(uint32_t p_id, const Vector4i &p_data, bool p_valid, bool p_defer, uint64_t p_frame) {
+	// MAX_RECORDS is the maximum valid capacity, so this also rejects UINT32_MAX
+	// before p_id + 1 could wrap the shadow vector size.
+	if (p_id >= MAX_RECORDS) {
+		return;
+	}
 
+	hook_received = true;
+	if (p_defer) {
+		// Callback changes stay in the deferred set until a later frame starts.
+		// Keeping shadow untouched preserves pre-frame dirty values for any
+		// other viewport rendering earlier in the same frame.
+		deferred_changes[p_id] = p_valid ? p_data : Vector4i();
+		deferred_frame = p_frame;
+		return;
+	}
+
+	promote_deferred_dirty(p_frame, true);
+	_apply_change(p_id, p_data, p_valid);
+}
+
+void RenderObjectDataTable::_apply_change(uint32_t p_id, const Vector4i &p_data, bool p_valid) {
 	if (p_id >= shadow.size()) {
 		uint32_t old_size = shadow.size();
 		shadow.resize(p_id + 1);
@@ -63,6 +82,21 @@ void RenderObjectDataTable::mark_changed(uint32_t p_id, const Vector4i &p_data, 
 	shadow[p_id] = p_valid ? p_data : Vector4i();
 	dirty_min = MIN(dirty_min, p_id);
 	dirty_max = MAX(dirty_max, p_id);
+}
+
+void RenderObjectDataTable::promote_deferred_dirty(uint64_t p_current_frame, bool p_force) {
+	if (deferred_changes.is_empty()) {
+		return;
+	}
+	if (!p_force && p_current_frame <= deferred_frame) {
+		return;
+	}
+
+	for (const KeyValue<uint32_t, Vector4i> &E : deferred_changes) {
+		_apply_change(E.key, E.value, true);
+	}
+	deferred_changes.clear();
+	deferred_frame = 0;
 }
 
 void RenderObjectDataTable::grow_to_limit(uint32_t p_limit) {
@@ -113,19 +147,7 @@ bool RenderObjectDataTable::get_full_upload_range(uint32_t p_shadow_limit, uint3
 	return true;
 }
 
-void RenderObjectDataTable::finish_dirty_upload(bool p_success, uint32_t p_record_count) {
-	if (!p_success) {
-		return;
-	}
-
-	clear_dirty();
-	if (p_record_count > 0) {
-		upload_call_count++;
-		uploaded_bytes += uint64_t(p_record_count) * 16ULL;
-	}
-}
-
-void RenderObjectDataTable::finish_full_upload(bool p_success, uint32_t p_record_count) {
+void RenderObjectDataTable::finish_upload(bool p_success, uint32_t p_record_count) {
 	if (!p_success) {
 		return;
 	}

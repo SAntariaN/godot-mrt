@@ -39,6 +39,7 @@ var record_count := 0
 var view_count := 0
 var last_callback_type := -1
 var last_buffer_callback_type := -1
+var callback_count := 0
 
 var buffer_rid_changes := 0
 var previous_data_buffer := RID()
@@ -50,6 +51,11 @@ var last_layer1 := PackedByteArray()
 var layer0_rid_valid := false
 var layer1_rid_valid := false
 var last_compute := PackedByteArray()
+var last_compute_layer0 := PackedByteArray()
+var last_compute_layer1 := PackedByteArray()
+var readback_compute := PackedByteArray()
+var readback_compute_layer0 := PackedByteArray()
+var readback_compute_layer1 := PackedByteArray()
 var compute_error := ""
 var compute_dispatches := 0
 var computed_buffer_rid := RID()
@@ -59,6 +65,7 @@ var manual_old_set_valid := true
 var manual_new_set_valid := false
 var manual_set := RID()
 var manual_buffer := RID()
+var manual_id_texture := RID()
 
 var cache_buffer_changed_count := 0
 var cache_old_set_valid := true
@@ -70,6 +77,8 @@ var setter_on_post_opaque_armed := false
 var setter_instance := RID()
 var setter_value := Vector4i.ZERO
 var setter_calls := 0
+var observe_setter_effect: CompositorEffect = null
+var observed_setter_calls := -1
 
 var _seen_buffer := RID()
 var _shader := RID()
@@ -157,10 +166,7 @@ func _make_uniforms(id_texture: RID) -> Array[RDUniform]:
 
 	return uniforms
 
-func _dispatch_compute(rd: RenderingDevice, rb: RenderSceneBuffersRD) -> void:
-	if view_count > 1 or not has_id_texture or not has_data_buffer:
-		return
-	var id_texture := rb.get_render_object_id_texture()
+func _dispatch_compute_layer(rd: RenderingDevice, id_texture: RID, layer: int) -> void:
 	if not id_texture.is_valid():
 		return
 	if not _ensure_compute(rd):
@@ -170,11 +176,12 @@ func _dispatch_compute(rd: RenderingDevice, rb: RenderSceneBuffersRD) -> void:
 	var set_rid: RID
 	if use_manual_uniform_set:
 		var current_valid := rd.uniform_set_is_valid(manual_set)
-		if manual_buffer != data_buffer or not current_valid:
-			if manual_buffer.is_valid() and manual_buffer != data_buffer:
+		if manual_buffer != data_buffer or manual_id_texture != id_texture or not current_valid:
+			if manual_buffer.is_valid() and (manual_buffer != data_buffer or manual_id_texture != id_texture):
 				manual_old_set_valid = current_valid
 			manual_set = rd.uniform_set_create(uniforms, _shader, 0)
 			manual_buffer = data_buffer
+			manual_id_texture = id_texture
 			manual_rebuild_count += 1
 		set_rid = manual_set
 		manual_new_set_valid = rd.uniform_set_is_valid(manual_set)
@@ -200,7 +207,27 @@ func _dispatch_compute(rd: RenderingDevice, rb: RenderSceneBuffersRD) -> void:
 
 	computed_buffer_rid = data_buffer
 	compute_dispatches += 1
-	last_compute = rd.texture_get_data(_output_texture, 0)
+	var result := rd.texture_get_data(_output_texture, 0)
+	if view_count > 1:
+		if layer == 0:
+			last_compute_layer0 = result
+		elif layer == 1:
+			last_compute_layer1 = result
+	else:
+		last_compute = result
+
+func _dispatch_compute(rd: RenderingDevice, rb: RenderSceneBuffersRD) -> void:
+	if not has_id_texture or not has_data_buffer:
+		return
+	if view_count > 1:
+		for layer in view_count:
+			var id_layer := rb.get_render_object_id_layer(layer)
+			if id_layer.is_valid():
+				_dispatch_compute_layer(rd, id_layer, layer)
+		return
+	var id_texture := rb.get_render_object_id_texture()
+	if id_texture.is_valid():
+		_dispatch_compute_layer(rd, id_texture, 0)
 
 func _cleanup_compute(rd: RenderingDevice) -> void:
 	if _cleaned_up:
@@ -232,7 +259,9 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		_cleanup_compute(rd)
 		return
 
+	callback_count += 1
 	last_callback_type = callback_type
+	var readback_requested_this_callback := readback_buffer_requested or readback_id_requested or readback_layers_requested
 	view_count = rb.get_view_count()
 	has_id_texture = rb.has_render_object_id_texture()
 	has_data_buffer = rb.has_render_object_data_buffer()
@@ -255,6 +284,8 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	if readback_buffer_requested:
 		readback_buffer_requested = false
 		last_buffer_callback_type = callback_type
+		if observe_setter_effect != null:
+			observed_setter_calls = observe_setter_effect.setter_calls
 		last_buffer = PackedByteArray()
 		if has_data_buffer:
 			last_buffer = rd.buffer_get_data(data_buffer)
@@ -288,3 +319,7 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 
 	if compute_enabled:
 		_dispatch_compute(rd, rb)
+	if readback_requested_this_callback:
+		readback_compute = last_compute
+		readback_compute_layer0 = last_compute_layer0
+		readback_compute_layer1 = last_compute_layer1

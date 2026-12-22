@@ -34,6 +34,7 @@
 #include "servers/rendering/renderer_rd/effects/vrs.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_object_data_view_state.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/storage/render_scene_buffers.h"
 
@@ -179,9 +180,7 @@ private:
 	mutable HashMap<StringName, Ref<RenderBufferCustomDataRD>> data_buffers;
 
 	// Borrowed per-view render object data state, valid during compositor callbacks.
-	RID render_object_data_buffer;
-	uint32_t render_object_data_record_count = 0;
-	bool render_object_data_requested = false;
+	RenderObjectDataViewState render_object_data_view_state;
 
 	// Samplers.
 	RendererRD::MaterialStorage::Samplers samplers;

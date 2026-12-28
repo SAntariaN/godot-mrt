@@ -53,7 +53,21 @@ public:
 		SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED,
 		SHADER_GROUP_RENDER_OBJECT_ID_MULTIVIEW,
 		SHADER_GROUP_RENDER_OBJECT_ID_ADVANCED_MULTIVIEW,
+		SHADER_GROUP_ALBEDO_LIGHTING_BASE,
+		SHADER_GROUP_ALBEDO_LIGHTING_ADVANCED,
+		SHADER_GROUP_ALBEDO_LIGHTING_MULTIVIEW,
+		SHADER_GROUP_ALBEDO_LIGHTING_ADVANCED_MULTIVIEW,
+		SHADER_GROUP_RENDER_OBJECT_ID_ALBEDO_LIGHTING_BASE,
+		SHADER_GROUP_RENDER_OBJECT_ID_ALBEDO_LIGHTING_ADVANCED,
+		SHADER_GROUP_RENDER_OBJECT_ID_ALBEDO_LIGHTING_MULTIVIEW,
+		SHADER_GROUP_RENDER_OBJECT_ID_ALBEDO_LIGHTING_ADVANCED_MULTIVIEW,
+		SHADER_GROUP_MAX
 	};
+
+	// Pure helpers for classifying color pass variants into shader groups and
+	// for selecting lazy optional shader groups from base group availability.
+	static ShaderGroup get_color_pass_shader_group(int p_color_pass_flags);
+	static uint32_t get_optional_groups_to_enable(bool p_albedo_lighting, bool p_render_object_id, uint32_t p_enabled_base_groups_mask);
 
 	// Not an enum because these values are constants that are processed as numbers
 	// to arrive at a unique version for a particular shader.
@@ -77,7 +91,8 @@ public:
 		SHADER_COLOR_PASS_FLAG_MULTIVIEW = 1 << 3,
 		SHADER_COLOR_PASS_FLAG_MOTION_VECTORS = 1 << 4,
 		SHADER_COLOR_PASS_FLAG_RENDER_OBJECT_ID = 1 << 5,
-		SHADER_COLOR_PASS_FLAG_COUNT = 1 << 6
+		SHADER_COLOR_PASS_FLAG_ALBEDO_LIGHTING = 1 << 6,
+		SHADER_COLOR_PASS_FLAG_COUNT = 1 << 7
 	};
 
 	enum PipelineVersion {
@@ -101,7 +116,8 @@ public:
 		PIPELINE_COLOR_PASS_FLAG_MULTIVIEW = 1 << 3,
 		PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS = 1 << 4,
 		PIPELINE_COLOR_PASS_FLAG_RENDER_OBJECT_ID = 1 << 5,
-		PIPELINE_COLOR_PASS_FLAG_OPTIONS = 6,
+		PIPELINE_COLOR_PASS_FLAG_ALBEDO_LIGHTING = 1 << 6,
+		PIPELINE_COLOR_PASS_FLAG_OPTIONS = 7,
 		PIPELINE_COLOR_PASS_FLAG_COMBINATIONS = 1 << PIPELINE_COLOR_PASS_FLAG_OPTIONS,
 	};
 
@@ -387,6 +403,10 @@ public:
 
 	uint32_t pipeline_compilations[RSE::PIPELINE_SOURCE_MAX] = {};
 
+	bool color_pass_albedo_lighting_requested = false;
+	bool color_pass_render_object_id_requested = false;
+	void _reconcile_optional_shader_groups();
+
 	SceneShaderForwardClustered();
 	~SceneShaderForwardClustered();
 
@@ -397,6 +417,7 @@ public:
 	bool is_multiview_shader_group_enabled() const;
 	bool is_advanced_shader_group_enabled(bool p_multiview) const;
 	void enable_render_object_id_shader_group();
+	void update_color_pass_optional_shader_groups(bool p_albedo_lighting, bool p_render_object_id);
 	uint32_t get_pipeline_compilations(RSE::PipelineSource p_source);
 	RID get_default_shader_rd(bool p_is_multiview = false);
 };

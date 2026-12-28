@@ -5775,6 +5775,9 @@
 		<constant name="COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_DATA" value="64" enum="CompositorEffectFlags">
 			The rendering effect requires the render object data storage buffer and the render object ID buffer (Forward+ only).
 		</constant>
+		<constant name="COMPOSITOR_EFFECT_FLAG_NEEDS_ALBEDO_LIGHTING" value="128" enum="CompositorEffectFlags">
+			The rendering effect requires linear Albedo and Lighting MRT outputs (Forward+ only).
+		</constant>
 		<constant name="COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE" value="0" enum="CompositorEffectCallbackType">
 			The callback is called before our opaque rendering pass, but after depth prepass (if applicable).
 		</constant>

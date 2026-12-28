@@ -70,6 +70,12 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_render_object_id_texture"), &RenderSceneBuffersRD::has_render_object_id_texture);
 	ClassDB::bind_method(D_METHOD("get_render_object_id_texture"), &RenderSceneBuffersRD::get_render_object_id_texture);
 	ClassDB::bind_method(D_METHOD("get_render_object_id_layer", "layer"), &RenderSceneBuffersRD::get_render_object_id_layer);
+	ClassDB::bind_method(D_METHOD("has_albedo_texture"), &RenderSceneBuffersRD::has_albedo_texture);
+	ClassDB::bind_method(D_METHOD("get_albedo_texture"), &RenderSceneBuffersRD::get_albedo_texture);
+	ClassDB::bind_method(D_METHOD("get_albedo_layer", "layer"), &RenderSceneBuffersRD::get_albedo_layer);
+	ClassDB::bind_method(D_METHOD("has_lighting_texture"), &RenderSceneBuffersRD::has_lighting_texture);
+	ClassDB::bind_method(D_METHOD("get_lighting_texture"), &RenderSceneBuffersRD::get_lighting_texture);
+	ClassDB::bind_method(D_METHOD("get_lighting_layer", "layer"), &RenderSceneBuffersRD::get_lighting_layer);
 	ClassDB::bind_method(D_METHOD("has_render_object_data_buffer"), &RenderSceneBuffersRD::has_render_object_data_buffer);
 	ClassDB::bind_method(D_METHOD("get_render_object_data_buffer"), &RenderSceneBuffersRD::get_render_object_data_buffer);
 	ClassDB::bind_method(D_METHOD("get_render_object_data_record_count"), &RenderSceneBuffersRD::get_render_object_data_record_count);
@@ -820,6 +826,42 @@ RID RenderSceneBuffersRD::get_render_object_id_layer(uint32_t p_layer) {
 		return RID();
 	}
 	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, p_layer, 0);
+}
+
+bool RenderSceneBuffersRD::has_albedo_texture() const {
+	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+}
+
+RID RenderSceneBuffersRD::get_albedo_texture() const {
+	if (!has_albedo_texture()) {
+		return RID();
+	}
+	return get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+}
+
+RID RenderSceneBuffersRD::get_albedo_layer(uint32_t p_layer) {
+	if (!has_albedo_texture()) {
+		return RID();
+	}
+	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, p_layer, 0);
+}
+
+bool RenderSceneBuffersRD::has_lighting_texture() const {
+	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+}
+
+RID RenderSceneBuffersRD::get_lighting_texture() const {
+	if (!has_lighting_texture()) {
+		return RID();
+	}
+	return get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+}
+
+RID RenderSceneBuffersRD::get_lighting_layer(uint32_t p_layer) {
+	if (!has_lighting_texture()) {
+		return RID();
+	}
+	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, p_layer, 0);
 }
 
 void RenderSceneBuffersRD::_set_render_object_data_state(RID p_buffer, uint32_t p_record_count, bool p_requested) {

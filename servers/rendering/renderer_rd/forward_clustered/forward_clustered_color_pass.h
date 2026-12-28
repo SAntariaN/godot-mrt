@@ -30,7 +30,9 @@
 
 #pragma once
 
+#include "core/templates/vector.h"
 #include "core/typedefs.h"
+#include "servers/rendering/rendering_device.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -42,12 +44,52 @@ struct ForwardClusteredColorPassLayout {
 		ATTACHMENT_SPECULAR,
 		ATTACHMENT_VELOCITY,
 		ATTACHMENT_RENDER_OBJECT_ID,
+		ATTACHMENT_ALBEDO,
+		ATTACHMENT_LIGHTING,
 		ATTACHMENT_MAX
 	};
 
-	static constexpr uint32_t get_attachment_count(bool p_render_object_id) {
-		return p_render_object_id ? 4 : 3;
+	static constexpr uint32_t get_attachment_count(bool p_render_object_id, bool p_albedo_lighting) {
+		return p_albedo_lighting ? (p_render_object_id ? 6 : 5)
+								 : (p_render_object_id ? 4 : 3);
 	}
+
+	static constexpr uint32_t get_attachment_index(Attachment p_attachment, bool p_render_object_id, bool p_albedo_lighting) {
+		switch (p_attachment) {
+			case ATTACHMENT_COLOR:
+				return 0;
+			case ATTACHMENT_SPECULAR:
+				return 1;
+			case ATTACHMENT_VELOCITY:
+				return 2;
+			case ATTACHMENT_RENDER_OBJECT_ID:
+				return p_render_object_id ? 3 : UINT32_MAX;
+			case ATTACHMENT_ALBEDO:
+				return p_albedo_lighting ? (p_render_object_id ? 4 : 3) : UINT32_MAX;
+			case ATTACHMENT_LIGHTING:
+				return p_albedo_lighting ? (p_render_object_id ? 5 : 4) : UINT32_MAX;
+			default:
+				return UINT32_MAX;
+		}
+	}
+
+	static RD::DataFormat get_albedo_lighting_format();
+	static uint32_t get_albedo_lighting_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 };
+
+struct ForwardClusteredColorPassFormat {
+	Vector<RD::AttachmentFormat> attachments;
+	RD::FramebufferPass pass;
+};
+
+ForwardClusteredColorPassFormat build_forward_clustered_color_pass_format(
+		RD::DataFormat p_color_format,
+		bool p_can_be_storage,
+		RD::TextureSamples p_samples,
+		bool p_specular,
+		bool p_velocity,
+		bool p_render_object_id,
+		bool p_albedo_lighting,
+		RD::DataFormat p_depth_format);
 
 } // namespace RendererSceneRenderImplementation

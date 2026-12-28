@@ -4,6 +4,15 @@
 
 #include "area_lights_inc.glsl"
 
+#ifdef USE_ALBEDO_LIGHTING_MRT
+struct WhiteLightState {
+	hvec3 diffuse;
+	hvec3 specular;
+	hvec3 f0_white;
+	hvec3 energy_compensation_white;
+};
+#endif
+
 // This annotation macro must be placed before any loops that rely on specialization constants as their upper bound.
 // Drivers may choose to unroll these loops based on the possible range of the value that can be deduced from the
 // spec constant, which can lead to their code generation taking a much longer time than desired.
@@ -98,6 +107,8 @@ hvec3 f0_Clear_Coat_To_Surface(hvec3 f0) {
 	return clamp(f0 * (f0 * (half(0.941892) - half(0.263008) * f0) + half(0.346479)) - half(0.0285998), half(0.0), half(1.0));
 }
 
+// When adding or changing an albedo-dependent lighting term, update the white-response
+// accumulation guarded by USE_ALBEDO_LIGHTING_MRT to keep the contracts in sync.
 void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is_directional, half attenuation, hvec3 f0, half roughness, half metallic, half specular_amount, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
@@ -117,7 +128,11 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 B, hvec3 T, half anisotropy,
 #endif
-		inout hvec3 diffuse_light, inout hvec3 specular_light) {
+		inout hvec3 diffuse_light, inout hvec3 specular_light
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		, inout WhiteLightState white_state
+#endif
+		) {
 #if defined(LIGHT_CODE_USED)
 	// Light is written by the user shader.
 	mat4 inv_view_matrix = transpose(mat4(scene_data_block.data.inv_view_matrix[0],
@@ -180,9 +195,21 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #ifdef LIGHT_TRANSMITTANCE_USED
 	{
 #ifdef SSS_MODE_SKIN
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		hvec3 sss_term = SSS_skin(NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, light_color);
+		diffuse_light += sss_term;
+		white_state.diffuse += sss_term;
+#else
 		diffuse_light += SSS_skin(NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, light_color);
+#endif
+#else
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		hvec3 sss_term = SSS(NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, light_color);
+		diffuse_light += sss_term;
+		white_state.diffuse += sss_term;
 #else
 		diffuse_light += SSS(NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, light_color);
+#endif
 #endif
 	}
 #endif //LIGHT_TRANSMITTANCE_USED
@@ -191,6 +218,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	// Epsilon min to prevent pow(0, 0) singularity which results in undefined behavior.
 	half rim_light = pow(max(half(1e-4), half(1.0) - cNdotV), max(half(0.0), (half(1.0) - roughness) * half(16.0)));
 	diffuse_light += rim_light * rim * mix(hvec3(1.0), albedo, rim_tint) * light_color;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+	white_state.diffuse += rim_light * rim * light_color;
+#endif
 #endif
 
 	half cc_attenuation = half(1.0);
@@ -215,6 +245,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		cc_attenuation = half(1.0) - Fr;
 		half clearcoat_specular_brdf_NL = Dr * Gr * Fr * ccNdotL;
 		specular_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		white_state.specular += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
+#endif
 #endif // LIGHT_CLEARCOAT_USED
 
 		if (metallic < half(1.0)) {
@@ -242,9 +275,15 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #endif
 
 			diffuse_light += light_color * diffuse_brdf_NL * attenuation * cc_attenuation;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+			white_state.diffuse += light_color * diffuse_brdf_NL * attenuation * cc_attenuation;
+#endif
 
 #if defined(LIGHT_BACKLIGHT_USED)
 			diffuse_light += light_color * (hvec3(1.0 / M_PI) - diffuse_brdf_NL) * backlight * attenuation;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+			white_state.diffuse += light_color * (hvec3(1.0 / M_PI) - diffuse_brdf_NL) * backlight * attenuation;
+#endif
 #endif
 		}
 
@@ -261,6 +300,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 			mid *= mid;
 			half intensity = smoothstep(mid - roughness * half(0.5), mid + roughness * half(0.5), RdotV) * mid;
 			diffuse_light += light_color * intensity * attenuation * specular_amount; // write to diffuse_light, as in toon shading you generally want no reflection
+#ifdef USE_ALBEDO_LIGHTING_MRT
+			white_state.diffuse += light_color * intensity * attenuation * specular_amount;
+#endif
 
 #elif defined(SPECULAR_DISABLED)
 			// Do nothing.
@@ -290,6 +332,12 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 			hvec3 F = f0 + (f90 - f0) * cLdotH5;
 			hvec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
 			specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+			half f90_white = clamp(dot(white_state.f0_white, hvec3(50.0 * 0.33)), metallic, half(1.0));
+			hvec3 F_white = white_state.f0_white + (f90_white - white_state.f0_white) * cLdotH5;
+			hvec3 specular_brdf_NL_white = white_state.energy_compensation_white * cNdotL * D * F_white * G;
+			white_state.specular += specular_brdf_NL_white * light_color * attenuation * cc_attenuation * specular_amount;
+#endif
 #endif
 		}
 
@@ -481,7 +529,11 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 binormal, hvec3 tangent, half anisotropy,
 #endif
-		inout hvec3 diffuse_light, inout hvec3 specular_light) {
+		inout hvec3 diffuse_light, inout hvec3 specular_light
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		, inout WhiteLightState white_state
+#endif
+		) {
 
 	// Omni light attenuation.
 	vec3 light_rel_vec = omni_lights.data[idx].position - vertex;
@@ -749,7 +801,11 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			binormal, tangent, anisotropy,
 #endif
 			diffuse_light,
-			specular_light);
+			specular_light
+#ifdef USE_ALBEDO_LIGHTING_MRT
+			, white_state
+#endif
+			);
 }
 
 vec2 normal_to_panorama(vec3 n) {
@@ -783,7 +839,11 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		hvec3 binormal, hvec3 tangent, half anisotropy,
 #endif
 		inout hvec3 diffuse_light,
-		inout hvec3 specular_light) {
+		inout hvec3 specular_light
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		, inout WhiteLightState white_state
+#endif
+		) {
 
 	// Spot light attenuation.
 	vec3 light_rel_vec = spot_lights.data[idx].position - vertex;
@@ -951,7 +1011,11 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			binormal, tangent, anisotropy,
 #endif
 
-			diffuse_light, specular_light);
+			diffuse_light, specular_light
+#ifdef USE_ALBEDO_LIGHTING_MRT
+			, white_state
+#endif
+			);
 }
 
 // implementation of area lights with Linearly Transformed Cosines (LTC): https://eheitzresearch.wordpress.com/415-2/
@@ -973,7 +1037,11 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 binormal, hvec3 tangent, half anisotropy,
 #endif
-		inout hvec3 diffuse_light, inout hvec3 specular_light) {
+		inout hvec3 diffuse_light, inout hvec3 specular_light
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		, inout WhiteLightState white_state
+#endif
+		) {
 	half EPSILON = half(1e-7);
 	hvec3 area_width = hvec3(area_lights.data[idx].area_width);
 	hvec3 area_height = hvec3(area_lights.data[idx].area_height);
@@ -1141,12 +1209,19 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	vec3 ltc_specular_tex_color = vec3(1.0);
 	vec2 ltc_fresnel = vec2(0.0);
 	hvec3 fresnel_color = hvec3(0.0);
+#ifdef USE_ALBEDO_LIGHTING_MRT
+	hvec3 fresnel_color_white = hvec3(0.0);
+#endif
 	ltc_evaluate(vec3(normal), vec3(eye_vec), mat3(1), points, area_lights.data[idx].projector_rect, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP, ltc_diffuse, ltc_diffuse_tex_color);
 
 #if !defined(SPECULAR_DISABLED) || (defined(LIGHT_CODE_USED) && defined(AREA_LIGHT_CODE_USED))
 	ltc_evaluate_specular(vec3(normal), vec3(eye_vec), roughness, points, area_lights.data[idx].projector_rect, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP, SAMPLER_LINEAR_CLAMP, ltc_lut1, ltc_lut2, ltc_specular, ltc_fresnel, ltc_specular_tex_color);
 	half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
 	fresnel_color = f0 * max(half(ltc_fresnel.x), half(0.0)) + (f90 - f0) * max(half(ltc_fresnel.y), half(0.0));
+#ifdef USE_ALBEDO_LIGHTING_MRT
+	half f90_white = clamp(dot(white_state.f0_white, hvec3(50.0 * 0.33)), metallic, half(1.0));
+	fresnel_color_white = white_state.f0_white * max(half(ltc_fresnel.x), half(0.0)) + (f90_white - white_state.f0_white) * max(half(ltc_fresnel.y), half(0.0));
+#endif
 #endif
 
 #if defined(LIGHT_CODE_USED) && defined(AREA_LIGHT_CODE_USED)
@@ -1249,9 +1324,21 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 		// transmission can't use ltc_diffuse_tex_color, because for backface pixels texture would have to be sampled for opposite normal direction.
 #ifdef SSS_MODE_SKIN
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		hvec3 sss_term = SSS_skin(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+		diffuse_light += sss_term;
+		white_state.diffuse += sss_term;
+#else
 		diffuse_light += SSS_skin(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+#endif
+#else
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		hvec3 sss_term = SSS(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+		diffuse_light += sss_term;
+		white_state.diffuse += sss_term;
 #else
 		diffuse_light += SSS(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+#endif
 #endif
 	}
 #endif //LIGHT_TRANSMITTANCE_USED
@@ -1268,6 +1355,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	half Fr = (half(0.04) * max(half(cc_fresnel.x), half(0.0)) + half(1.0 - 0.04) * max(half(cc_fresnel.y), half(0.0))) * clearcoat;
 	cc_attenuation = half(1.0) - Fr;
 	specular_light += half(cc_specular_ltc) * hvec3(cc_specular_tex_color) * Fr * color * light_attenuation_ltc * specular_amount;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+	white_state.specular += half(cc_specular_ltc) * hvec3(cc_specular_tex_color) * Fr * color * light_attenuation_ltc * specular_amount;
+#endif
 #endif // LIGHT_CLEARCOAT_USED
 
 	if (metallic < half(1.0)) {
@@ -1278,13 +1368,22 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		half NdotL = half((ltc_diffuse - backface_ltc_diffuse) / (max(solid_angle, 0.001) / M_PI));
 		half diffuse_brdf_NL = smoothstep(-roughness, max(roughness, half(0.01)), NdotL) * half(1.0 / M_PI);
 		diffuse_light += diffuse_brdf_NL * isotropic_light_color * color * area * light_attenuation * cc_attenuation;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		white_state.diffuse += diffuse_brdf_NL * isotropic_light_color * color * area * light_attenuation * cc_attenuation;
+#endif
 #else
 		diffuse_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		white_state.diffuse += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation;
+#endif
 #endif // DIFFUSE_TOON
 
 #if defined(LIGHT_BACKLIGHT_USED)
 		// backlight can't use ltc_diffuse_tex_color, because for backface pixels texture would have to sampled for opposite normal direction.
 		diffuse_light += color * max(half(solid_angle / M_PI) - half(ltc_diffuse), half(0.0)) * backlight * isotropic_light_color * light_attenuation_ltc;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+		white_state.diffuse += color * max(half(solid_angle / M_PI) - half(ltc_diffuse), half(0.0)) * backlight * isotropic_light_color * light_attenuation_ltc;
+#endif
 #endif
 	}
 
@@ -1292,6 +1391,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	half cNdotV = max(dot(normal, eye_vec), half(1e-4));
 	half rim_light = pow(max(half(1e-4), half(1.0) - cNdotV), max(half(0.0), (half(1.0) - roughness) * half(16.0)));
 	diffuse_light += rim_light * rim * mix(hvec3(1.0), albedo, rim_tint) * isotropic_light_color * color * half(solid_angle) * light_attenuation_ltc;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+	white_state.diffuse += rim_light * rim * isotropic_light_color * color * half(solid_angle) * light_attenuation_ltc;
+#endif
 #endif
 
 #if defined(SPECULAR_TOON)
@@ -1302,11 +1404,18 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	half RdotV = half(ltc_specular / (max(solid_angle, 0.001) / (M_PI)));
 	half intensity = smoothstep(mid - roughness * half(0.5), mid + roughness * half(0.5), RdotV) * mid; // should we use specular tex color here?? or diffuse? or white?
 	diffuse_light += intensity * hvec3(ltc_specular_tex_color) * color * area * light_attenuation * specular_amount; // write to diffuse_light, as in toon shading you generally want no reflection
+#ifdef USE_ALBEDO_LIGHTING_MRT
+	white_state.diffuse += intensity * hvec3(ltc_specular_tex_color) * color * area * light_attenuation * specular_amount;
+#endif
 #elif defined(SPECULAR_DISABLED)
 	// do nothing
 #else
 	hvec3 spec = half(ltc_specular) * hvec3(ltc_specular_tex_color) * color * fresnel_color;
 	specular_light += spec * specular_amount * light_attenuation_ltc * cc_attenuation;
+#ifdef USE_ALBEDO_LIGHTING_MRT
+	hvec3 spec_white = half(ltc_specular) * hvec3(ltc_specular_tex_color) * color * fresnel_color_white;
+	white_state.specular += spec_white * specular_amount * light_attenuation_ltc * cc_attenuation;
+#endif
 #endif // SPECULAR_TOON
 
 #endif // LIGHT_CODE_USED

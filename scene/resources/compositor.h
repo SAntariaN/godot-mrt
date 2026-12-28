@@ -61,6 +61,7 @@ private:
 	bool needs_separate_specular = false;
 	bool needs_render_object_id = false;
 	bool needs_render_object_data = false;
+	bool needs_albedo_lighting = false;
 
 protected:
 	static void _bind_methods();
@@ -99,6 +100,9 @@ public:
 
 	void set_needs_render_object_data(bool p_enabled);
 	bool get_needs_render_object_data() const;
+
+	void set_needs_albedo_lighting(bool p_enabled);
+	bool get_needs_albedo_lighting() const;
 
 	CompositorEffect();
 	~CompositorEffect();

@@ -115,6 +115,44 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_render_obj
 	}
 }
 
+void RenderForwardClustered::RenderBufferDataForwardClustered::set_albedo_lighting_enabled(bool p_enabled) {
+	if (albedo_lighting_enabled == p_enabled) {
+		return;
+	}
+	albedo_lighting_enabled = p_enabled;
+	if (!p_enabled && render_buffers) {
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA);
+	}
+}
+
+void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_albedo_lighting() {
+	ERR_FAIL_NULL(render_buffers);
+
+	const bool msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+	const bool can_be_storage = render_buffers->get_can_be_storage();
+	const RD::DataFormat format = ForwardClusteredColorPassLayout::get_albedo_lighting_format();
+	const uint32_t single_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(msaa, false, can_be_storage);
+
+	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO)) {
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, format, single_usage);
+	}
+	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING)) {
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, format, single_usage);
+	}
+	if (msaa) {
+		const uint32_t msaa_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(false, true, can_be_storage);
+		if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA)) {
+			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA, format, msaa_usage, render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
+		}
+		if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA)) {
+			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA, format, msaa_usage, render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
+		}
+	}
+}
+
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(RendererRD::FSR2Effect *p_effect) {
 	if (fsr2_context == nullptr) {
 		fsr2_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
@@ -236,26 +274,78 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 
 	RID depth = use_msaa ? render_buffers->get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA) : render_buffers->get_depth_texture();
 
-	if (render_object_id_enabled) {
-		ensure_render_object_id();
-		RID render_object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_RENDER_OBJECT_ID_MSAA : RB_TEX_RENDER_OBJECT_ID);
+	const bool render_object_id_pass = render_object_id_enabled;
+	const bool albedo_lighting_pass = albedo_lighting_enabled && !(p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT);
 
-		if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
-			RID vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
-			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, depth, vrs_texture);
+	RID render_object_id;
+	if (render_object_id_pass) {
+		ensure_render_object_id();
+		render_object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_RENDER_OBJECT_ID_MSAA : RB_TEX_RENDER_OBJECT_ID);
+	}
+
+	RID albedo_target;
+	RID lighting_target;
+	if (albedo_lighting_pass) {
+		ensure_albedo_lighting();
+		albedo_target = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_ALBEDO_MSAA : RB_TEX_ALBEDO);
+		lighting_target = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_LIGHTING_MSAA : RB_TEX_LIGHTING);
+	}
+
+	RID vrs_texture;
+	if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
+		vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
+	}
+
+	RID fb;
+	if (albedo_lighting_pass && render_object_id_pass) {
+		if (vrs_texture.is_valid()) {
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo_target, lighting_target, depth, vrs_texture);
 		} else {
-			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, depth);
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo_target, lighting_target, depth);
+		}
+	} else if (render_object_id_pass) {
+		if (vrs_texture.is_valid()) {
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, depth, vrs_texture);
+		} else {
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, depth);
+		}
+	} else if (albedo_lighting_pass) {
+		if (vrs_texture.is_valid()) {
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, albedo_target, lighting_target, depth, vrs_texture);
+		} else {
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, albedo_target, lighting_target, depth);
+		}
+	} else {
+		if (vrs_texture.is_valid()) {
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth, vrs_texture);
+		} else {
+			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth);
 		}
 	}
 
-	if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
-		RID vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
-		return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth, vrs_texture);
-	} else {
-		return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth);
+#ifdef DEBUG_ENABLED
+	// Verify runtime framebuffers match the shared static layout helper. VRS appends a
+	// trailing fragment density attachment not represented by the layout builder yet
+	// (pre-existing divergence), so it is excluded here.
+	if (!vrs_texture.is_valid()) {
+		const RD::TextureSamples samples = use_msaa ? render_buffers->get_texture_samples() : RD::TEXTURE_SAMPLES_1;
+		const bool multisampling = samples > RD::TEXTURE_SAMPLES_1;
+		const RD::DataFormat depth_format = RenderSceneBuffersRD::get_depth_format(false, multisampling, render_buffers->get_can_be_storage());
+		const ForwardClusteredColorPassFormat expected = build_forward_clustered_color_pass_format(
+				render_buffers->get_base_data_format(), render_buffers->get_can_be_storage(), samples,
+				(p_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) != 0,
+				(p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) != 0,
+				render_object_id_pass, albedo_lighting_pass, depth_format);
+		Vector<RD::FramebufferPass> passes;
+		passes.push_back(expected.pass);
+		const RD::FramebufferFormatID expected_format = RD::get_singleton()->framebuffer_format_create_multipass(expected.attachments, passes, v_count);
+		const RD::FramebufferFormatID actual_format = RD::get_singleton()->framebuffer_get_format(fb);
+		CRASH_COND_MSG(actual_format != expected_format, "Forward+ color pass framebuffer format does not match the shared layout helper.");
 	}
-}
+#endif
 
+	return fb;
+}
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_depth_fb(DepthFrameBufferType p_type) {
 	ERR_FAIL_NULL_V(render_buffers, RID());
 	bool use_msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
@@ -306,6 +396,20 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_
 	RID render_object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID_MSAA);
 
 	return FramebufferCacheRD::get_singleton()->get_cache_multiview(render_buffers->get_view_count(), render_object_id);
+}
+
+RID RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_only_fb() {
+	RID albedo = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+	RID lighting = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+
+	return FramebufferCacheRD::get_singleton()->get_cache_multiview(render_buffers->get_view_count(), albedo, lighting);
+}
+
+RID RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_msaa_only_fb() {
+	RID albedo = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA);
+	RID lighting = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA);
+
+	return FramebufferCacheRD::get_singleton()->get_cache_multiview(render_buffers->get_view_count(), albedo, lighting);
 }
 
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_velocity_only_fb() {
@@ -532,6 +636,12 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 				if (p_params->render_object_id) {
 					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_RENDER_OBJECT_ID;
+				}
+
+				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
+					if (p_params->albedo_lighting) {
+						pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_ALBEDO_LIGHTING;
+					}
 				}
 
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS;
@@ -1989,6 +2099,36 @@ void RenderForwardClustered::_update_render_object_data(Ref<RenderSceneBuffersRD
 	commit_render_object_data_view_states(old_buffer, render_object_data_buffer, render_object_data_capacity, p_render_buffers.operator->(), render_object_data_views, [](RenderSceneBuffersRD *p_view, RID p_buffer, uint32_t p_capacity) { p_view->_set_render_object_data_state(p_buffer, p_capacity, true); }, [](RID p_old_buffer) { RD::get_singleton()->free_rid(p_old_buffer); });
 }
 
+bool RenderForwardClustered::_can_enable_albedo_lighting(bool p_render_object_id, const Ref<RenderSceneBuffersRD> &p_render_buffers) {
+	if (max_framebuffer_color_attachments == 0) {
+		max_framebuffer_color_attachments = RD::get_singleton()->limit_get(RD::LIMIT_MAX_FRAMEBUFFER_COLOR_ATTACHMENTS);
+	}
+
+	const uint32_t required_color_attachments = ForwardClusteredColorPassLayout::get_attachment_count(p_render_object_id, true);
+	if (max_framebuffer_color_attachments < required_color_attachments) {
+		WARN_PRINT_ONCE(vformat("Forward+ albedo and lighting outputs require %d color attachments, but the rendering device supports %d. Disabling them.", required_color_attachments, max_framebuffer_color_attachments));
+		return false;
+	}
+
+	RenderingDevice *rd = RD::get_singleton();
+	const RD::DataFormat format = ForwardClusteredColorPassLayout::get_albedo_lighting_format();
+	const bool msaa = p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+	const bool can_be_storage = p_render_buffers->get_can_be_storage();
+	const uint32_t single_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(msaa, false, can_be_storage);
+	if (!rd->texture_is_format_supported_for_usage(format, single_usage)) {
+		WARN_PRINT_ONCE("The rendering device does not support the RGBA16F format and usage required for Forward+ albedo and lighting outputs. Disabling them.");
+		return false;
+	}
+	if (msaa) {
+		const uint32_t msaa_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(false, true, can_be_storage);
+		if (!rd->texture_is_format_supported_for_usage(format, msaa_usage)) {
+			WARN_PRINT_ONCE("The rendering device does not support multisampled RGBA16F attachments required for Forward+ albedo and lighting outputs. Disabling them.");
+			return false;
+		}
+	}
+	return true;
+}
+
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	scene_state.used_uniform_buffer_count = 0;
 
@@ -2020,6 +2160,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool ce_needs_separate_specular = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_SEPARATE_SPECULAR);
 	bool ce_needs_render_object_id = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_ID);
 	bool ce_needs_render_object_data = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_DATA);
+	bool ce_needs_albedo_lighting = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_ALBEDO_LIGHTING);
 
 	// sdfgi first
 	_update_sdfgi(p_render_data);
@@ -2133,12 +2274,22 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_motion_pass = rb_data.is_valid() && using_upscaling;
 	bool render_object_id = (ce_needs_render_object_id || ce_needs_render_object_data) && !is_reflection_probe && rb_data.is_valid();
 	bool render_object_data = render_object_data_view_requested(ce_needs_render_object_data, is_reflection_probe, rb_data.is_valid());
+	bool albedo_lighting = ce_needs_albedo_lighting && !is_reflection_probe && rb_data.is_valid();
+	if (albedo_lighting && !_can_enable_albedo_lighting(render_object_id, rb)) {
+		albedo_lighting = false;
+	}
 	if (rb_data.is_valid()) {
 		rb_data->set_render_object_id_enabled(render_object_id);
+		rb_data->set_albedo_lighting_enabled(albedo_lighting);
 	}
 	if (render_object_id) {
 		global_pipeline_data_required.use_render_object_id = true;
 	}
+	if (albedo_lighting) {
+		global_pipeline_data_required.use_albedo_lighting = true;
+		rb_data->ensure_albedo_lighting();
+	}
+	scene_shader.update_color_pass_optional_shader_groups(albedo_lighting, render_object_id);
 
 	if (is_reflection_probe) {
 		uint32_t resolution = light_storage->reflection_probe_instance_get_resolution(p_render_data->reflection_probe);
@@ -2163,7 +2314,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (p_render_data->scene_data->calculate_motion_vectors) {
 			color_pass_flags |= COLOR_PASS_FLAG_MOTION_VECTORS;
-			scene_shader.enable_advanced_shader_group();
+			scene_shader.enable_advanced_shader_group(p_render_data->scene_data->view_count > 1);
 
 			// Indicate pipelines for motion vectors are required.
 			global_pipeline_data_required.use_motion_vectors = true;
@@ -2193,7 +2344,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (p_render_data->scene_data->view_count > 1) {
 			color_pass_flags |= COLOR_PASS_FLAG_MULTIVIEW;
 			// Try enabling here in case is_xr_enabled() returns false.
-			scene_shader.shader.enable_group(SceneShaderForwardClustered::SHADER_GROUP_MULTIVIEW);
+			scene_shader.enable_multiview_shader_group();
 
 			// Indicate pipelines for multiview are required.
 			global_pipeline_data_required.use_multiview = true;
@@ -2488,6 +2639,18 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 
+	if (albedo_lighting) {
+		Vector<Color> clear_color_values;
+		clear_color_values.push_back(Color(0, 0, 0, 0));
+		clear_color_values.push_back(Color(0, 0, 0, 0));
+		RD::get_singleton()->draw_list_begin(rb_data->get_albedo_lighting_only_fb(), RD::DRAW_CLEAR_ALL, clear_color_values);
+		RD::get_singleton()->draw_list_end();
+		if (use_msaa) {
+			RD::get_singleton()->draw_list_begin(rb_data->get_albedo_lighting_msaa_only_fb(), RD::DRAW_CLEAR_ALL, clear_color_values);
+			RD::get_singleton()->draw_list_end();
+		}
+	}
+
 	_update_render_object_data(rb, p_render_data->render_object_id_limit, render_object_data);
 
 	{
@@ -2553,7 +2716,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				c.push_back(clear_color);
 
 				if (rb_data.is_valid()) {
-					const uint32_t color_attachment_count = ForwardClusteredColorPassLayout::get_attachment_count(render_object_id);
+					const uint32_t color_attachment_count = ForwardClusteredColorPassLayout::get_attachment_count(render_object_id, albedo_lighting);
 					for (uint32_t i = 1; i < color_attachment_count; i++) {
 						c.push_back(Color(0, 0, 0, 0));
 					}
@@ -2564,6 +2727,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RID opaque_framebuffer = using_motion_pass ? rb_data->get_color_pass_fb(opaque_color_pass_flags) : color_framebuffer;
 			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			render_list_params.render_object_id = render_object_id;
+			render_list_params.albedo_lighting = albedo_lighting;
 			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH), c, 0.0f, 0u, p_render_data->render_region);
 		}
 
@@ -2591,6 +2755,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			render_list_params.render_object_id = render_object_id;
+			render_list_params.albedo_lighting = albedo_lighting;
 			_render_list_with_draw_list(&render_list_params, color_framebuffer);
 
 			RD::get_singleton()->draw_command_end_label();
@@ -2600,6 +2765,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (ce_render_object_id_before_transparent && use_msaa) {
 		for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 			resolve_effects->resolve_render_object_id(rb_data->get_render_object_id_msaa(v), rb_data->get_render_object_id(v), rb->get_internal_size(), texture_multisamples[msaa]);
+		}
+	}
+
+	if (albedo_lighting && use_msaa) {
+		for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+			RD::get_singleton()->texture_resolve_multisample(rb_data->get_albedo_msaa(v), rb_data->get_albedo(v));
+			RD::get_singleton()->texture_resolve_multisample(rb_data->get_lighting_msaa(v), rb_data->get_lighting(v));
 		}
 	}
 
@@ -2774,6 +2946,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 		render_list_params.render_object_id = render_object_id;
+		render_list_params.albedo_lighting = albedo_lighting;
 		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
 	}
 
@@ -4914,62 +5087,13 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
 	ginstance->dirty_list_element.remove_from_list();
 }
 
-static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, bool p_object_id, uint32_t p_view_count) {
+static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, bool p_specular, bool p_velocity, bool p_object_id, bool p_albedo_lighting, uint32_t p_view_count) {
 	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
-	RD::AttachmentFormat attachment;
-	attachment.samples = p_samples;
-
-	RD::AttachmentFormat unused_attachment;
-	unused_attachment.usage_flags = RD::AttachmentFormat::UNUSED_ATTACHMENT;
-
-	thread_local Vector<RD::AttachmentFormat> attachments;
-	attachments.clear();
-
-	// Color attachment.
-	attachment.format = p_color_format;
-	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, p_can_be_storage);
-	attachments.push_back(attachment);
-
-	if (p_specular) {
-		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_specular_format();
-		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_specular_usage_bits(false, multisampling, p_can_be_storage);
-		attachments.push_back(attachment);
-	} else {
-		attachments.push_back(unused_attachment);
-	}
-
-	if (p_velocity) {
-		attachment.format = RenderSceneBuffersRD::get_velocity_format();
-		attachment.usage_flags = RenderSceneBuffersRD::get_velocity_usage_bits(false, multisampling, p_can_be_storage);
-		attachments.push_back(attachment);
-	} else {
-		attachments.push_back(unused_attachment);
-	}
-
-	if (p_object_id) {
-		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_format();
-		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_usage_bits(multisampling, p_can_be_storage);
-		attachments.push_back(attachment);
-	}
-
-	// Depth attachment.
-	attachment.format = RenderSceneBuffersRD::get_depth_format(false, multisampling, p_can_be_storage);
-	attachment.usage_flags = RenderSceneBuffersRD::get_depth_usage_bits(false, multisampling, p_can_be_storage);
-	attachments.push_back(attachment);
-	DEV_ASSERT(attachments.size() == ForwardClusteredColorPassLayout::get_attachment_count(p_object_id) + 1);
-
-	thread_local Vector<RD::FramebufferPass> passes;
-	passes.resize(1);
-	passes.ptrw()[0].color_attachments.resize(attachments.size() - 1);
-
-	int *color_attachments = passes.ptrw()[0].color_attachments.ptrw();
-	for (int64_t i = 0; i < attachments.size() - 1; i++) {
-		color_attachments[i] = (attachments[i].usage_flags == RD::AttachmentFormat::UNUSED_ATTACHMENT) ? RD::ATTACHMENT_UNUSED : i;
-	}
-
-	passes.ptrw()[0].depth_attachment = attachments.size() - 1;
-
-	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, p_view_count);
+	const RD::DataFormat depth_format = RenderSceneBuffersRD::get_depth_format(false, multisampling, p_can_be_storage);
+	const ForwardClusteredColorPassFormat format = build_forward_clustered_color_pass_format(p_color_format, p_can_be_storage, p_samples, p_specular, p_velocity, p_object_id, p_albedo_lighting, depth_format);
+	Vector<RD::FramebufferPass> passes;
+	passes.push_back(format.pass);
+	return RD::get_singleton()->framebuffer_format_create_multipass(format.attachments, passes, p_view_count);
 }
 
 static RD::FramebufferFormatID _get_reflection_probe_color_framebuffer_format_for_pipeline(bool p_storage) {
@@ -5094,9 +5218,10 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 
 	// Grab the shader and surface used for most passes.
 	const uint32_t multiview_iterations = multiview_enabled ? 2 : 1;
-	const uint32_t lightmap_iterations = p_global.use_lightmaps && p_surface.can_use_lightmap ? 2 : 1;
 	const uint32_t alpha_iterations = p_surface.uses_transparent ? 2 : 1;
 	for (uint32_t multiview = 0; multiview < multiview_iterations; multiview++) {
+		const bool advanced_enabled = scene_shader.is_advanced_shader_group_enabled(multiview != 0);
+		const uint32_t lightmap_iterations = p_global.use_lightmaps && p_surface.can_use_lightmap && advanced_enabled ? 2 : 1;
 		for (uint32_t lightmap = 0; lightmap < lightmap_iterations; lightmap++) {
 			for (uint32_t alpha = p_surface.uses_opaque ? 0 : 1; alpha < alpha_iterations; alpha++) {
 				// Generate all the possible variants used during the color pass.
@@ -5123,38 +5248,44 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				uint32_t view_count = multiview ? 2 : 1;
 				uint32_t base_color_pass_flags = pipeline_key.color_pass_flags;
 				const uint32_t render_object_id_iterations = p_global.use_render_object_id ? 2 : 1;
-				const uint32_t separate_specular_iterations = p_global.use_separate_specular ? 2 : 1;
-				const uint32_t motion_vectors_iterations = p_global.use_motion_vectors ? 2 : 1;
-				for (uint32_t render_object_id = 0; render_object_id < render_object_id_iterations; render_object_id++) {
-					pipeline_key.color_pass_flags = base_color_pass_flags;
-					if (render_object_id) {
-						pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_RENDER_OBJECT_ID;
-					}
+				const uint32_t albedo_lighting_iterations = (p_global.use_albedo_lighting && !alpha) ? 2 : 1;
+				const uint32_t separate_specular_iterations = p_global.use_separate_specular && advanced_enabled ? 2 : 1;
+				const uint32_t motion_vectors_iterations = p_global.use_motion_vectors && advanced_enabled ? 2 : 1;
+				for (uint32_t albedo_lighting = 0; albedo_lighting < albedo_lighting_iterations; albedo_lighting++) {
+					for (uint32_t render_object_id = 0; render_object_id < render_object_id_iterations; render_object_id++) {
+						pipeline_key.color_pass_flags = base_color_pass_flags;
+						if (albedo_lighting) {
+							pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_ALBEDO_LIGHTING;
+						}
+						if (render_object_id) {
+							pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_RENDER_OBJECT_ID;
+						}
 
-					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, render_object_id, view_count);
-					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+						pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, render_object_id, albedo_lighting, view_count);
+						_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 
-					// Generate all the possible variants used during the advanced color passes.
-					uint32_t object_color_pass_flags = pipeline_key.color_pass_flags;
-					for (uint32_t separate_specular = 0; separate_specular < separate_specular_iterations; separate_specular++) {
-						for (uint32_t motion_vectors = 0; motion_vectors < motion_vectors_iterations; motion_vectors++) {
-							if (!separate_specular && !motion_vectors) {
-								// This case was already generated.
-								continue;
+						// Generate all the possible variants used during the advanced color passes.
+						uint32_t object_color_pass_flags = pipeline_key.color_pass_flags;
+						for (uint32_t separate_specular = 0; separate_specular < separate_specular_iterations; separate_specular++) {
+							for (uint32_t motion_vectors = 0; motion_vectors < motion_vectors_iterations; motion_vectors++) {
+								if (!separate_specular && !motion_vectors) {
+									// This case was already generated.
+									continue;
+								}
+
+								pipeline_key.color_pass_flags = object_color_pass_flags;
+
+								if (separate_specular) {
+									pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR;
+								}
+
+								if (motion_vectors) {
+									pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
+								}
+
+								pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), separate_specular, motion_vectors, render_object_id, albedo_lighting, view_count);
+								_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 							}
-
-							pipeline_key.color_pass_flags = object_color_pass_flags;
-
-							if (separate_specular) {
-								pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR;
-							}
-
-							if (motion_vectors) {
-								pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
-							}
-
-							pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), separate_specular, motion_vectors, render_object_id, view_count);
-							_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 						}
 					}
 				}

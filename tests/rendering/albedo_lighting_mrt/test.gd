@@ -1695,8 +1695,7 @@ func _is_software_renderer() -> bool:
 
 func _supports_multiview() -> bool:
 	var rd := RenderingServer.get_rendering_device()
-	# RenderingDevice::SUPPORTS_MULTIVIEW is the first Features enum value; it is not exposed as a script constant.
-	return rd != null and rd.has_feature(0)
+	return rd != null and rd.has_feature(RenderingDevice.SUPPORTS_MULTIVIEW)
 
 
 func _test_msaa_8x_if_supported() -> void:

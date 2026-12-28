@@ -109,7 +109,7 @@ public:
 		bool albedo_lighting_enabled = false;
 		void set_render_object_id_enabled(bool p_enabled);
 		void set_albedo_lighting_enabled(bool p_enabled);
-		void ensure_albedo_lighting();
+		bool ensure_albedo_lighting();
 
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];

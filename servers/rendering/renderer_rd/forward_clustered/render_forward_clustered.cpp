@@ -128,57 +128,39 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::set_albedo_lighti
 	}
 }
 
-void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_albedo_lighting() {
-	ERR_FAIL_NULL(render_buffers);
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_albedo_lighting() {
+	ERR_FAIL_NULL_V(render_buffers, false);
 
 	const bool msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
 	const bool can_be_storage = render_buffers->get_can_be_storage();
 	const RD::DataFormat format = ForwardClusteredColorPassLayout::get_albedo_lighting_format();
 	const uint32_t single_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(msaa, false, can_be_storage);
+	const uint32_t msaa_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(false, true, can_be_storage);
+	const RD::TextureSamples samples = render_buffers->get_texture_samples();
 
-	const bool has_albedo = render_buffers->get_albedo_texture().is_valid();
-	if (!has_albedo) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, format, single_usage);
-		if (!render_buffers->get_albedo_texture().is_valid()) {
-			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
-			WARN_PRINT_ONCE("Failed to create the Forward+ albedo output texture.");
-			return;
-		}
-	}
-	const bool has_lighting = render_buffers->get_lighting_texture().is_valid();
-	if (!has_lighting) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, format, single_usage);
-		if (!render_buffers->get_lighting_texture().is_valid()) {
-			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
-			if (!has_albedo) {
-				render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+	auto ensure_texture = [&](const StringName &p_name, uint32_t p_usage, RD::TextureSamples p_samples, bool p_discardable) -> bool {
+		if (render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, p_name)) {
+			if (render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, p_name).is_valid()) {
+				return true;
 			}
-			WARN_PRINT_ONCE("Failed to create the Forward+ lighting output texture.");
-			return;
+			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, p_name);
 		}
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, p_name, format, p_usage, p_samples, Size2i(), 0, 1, true, p_discardable);
+		return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, p_name).is_valid();
+	};
+
+	const bool ok = ensure_texture(RB_TEX_ALBEDO, single_usage, RD::TEXTURE_SAMPLES_1, false) &&
+			ensure_texture(RB_TEX_LIGHTING, single_usage, RD::TEXTURE_SAMPLES_1, false) &&
+			(!msaa || (ensure_texture(RB_TEX_ALBEDO_MSAA, msaa_usage, samples, true) && ensure_texture(RB_TEX_LIGHTING_MSAA, msaa_usage, samples, true)));
+	if (!ok) {
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA);
+		WARN_PRINT_ONCE("Failed to create the Forward+ albedo and lighting output textures.");
+		return false;
 	}
-	if (msaa) {
-		const uint32_t msaa_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(false, true, can_be_storage);
-		if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA)) {
-			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA, format, msaa_usage, render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
-		}
-		if (!render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA).is_valid()) {
-			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA);
-			if (!has_albedo) {
-				render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
-			}
-			WARN_PRINT_ONCE("Failed to create the Forward+ multisampled albedo output texture.");
-			return;
-		}
-		if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA)) {
-			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA, format, msaa_usage, render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
-		}
-		if (!render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA).is_valid()) {
-			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA);
-			WARN_PRINT_ONCE("Failed to create the Forward+ multisampled lighting output texture.");
-			return;
-		}
-	}
+	return true;
 }
 
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(RendererRD::FSR2Effect *p_effect) {
@@ -303,7 +285,7 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 	RID depth = use_msaa ? render_buffers->get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA) : render_buffers->get_depth_texture();
 
 	const bool render_object_id_pass = render_object_id_enabled;
-	const bool albedo_lighting_pass = albedo_lighting_enabled && !(p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT);
+	bool albedo_lighting_pass = albedo_lighting_enabled && !(p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT);
 
 	RID render_object_id;
 	if (render_object_id_pass) {
@@ -314,9 +296,13 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 	RID albedo_target;
 	RID lighting_target;
 	if (albedo_lighting_pass) {
-		ensure_albedo_lighting();
-		albedo_target = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_ALBEDO_MSAA : RB_TEX_ALBEDO);
-		lighting_target = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_LIGHTING_MSAA : RB_TEX_LIGHTING);
+		if (ensure_albedo_lighting()) {
+			albedo_target = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_ALBEDO_MSAA : RB_TEX_ALBEDO);
+			lighting_target = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, use_msaa ? RB_TEX_LIGHTING_MSAA : RB_TEX_LIGHTING);
+		} else {
+			albedo_lighting_pass = false;
+			set_albedo_lighting_enabled(false);
+		}
 	}
 
 	RID vrs_texture;
@@ -2322,8 +2308,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		global_pipeline_data_required.use_render_object_id = true;
 	}
 	if (albedo_lighting) {
-		global_pipeline_data_required.use_albedo_lighting = true;
-		rb_data->ensure_albedo_lighting();
+		if (rb_data->ensure_albedo_lighting()) {
+			global_pipeline_data_required.use_albedo_lighting = true;
+		} else {
+			albedo_lighting = false;
+			rb_data->set_albedo_lighting_enabled(false);
+		}
 	}
 	scene_shader.update_color_pass_optional_shader_groups(albedo_lighting, render_object_id);
 

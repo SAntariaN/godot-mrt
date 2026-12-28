@@ -219,7 +219,7 @@ func _create_view(size: Vector2i = Vector2i(64, 64), options: Dictionary = {}) -
 	add_child(viewport)
 
 	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
+	environment.background_mode = options.get("bg_mode", Environment.BG_COLOR)
 	environment.background_color = Color.BLACK
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
 	environment.ambient_light_color = Color.BLACK
@@ -274,7 +274,15 @@ func _create_view(size: Vector2i = Vector2i(64, 64), options: Dictionary = {}) -
 func _destroy_view(view: Dictionary) -> void:
 	for effect in view.effects:
 		effect.cleanup_requested = true
-	await _wait_frames(2)
+	for attempt in 30:
+		var all_cleaned := true
+		for effect in view.effects:
+			if not effect.cleaned_up:
+				all_cleaned = false
+				break
+		if all_cleaned:
+			break
+		await get_tree().process_frame
 	view.viewport.queue_free()
 	views.erase(view)
 	await _wait_frames(1)
@@ -355,8 +363,8 @@ func _read_effect(effect: CompositorEffect) -> Dictionary:
 		"size": effect.last_size,
 		"view_count": effect.last_view_count,
 		"msaa": effect.last_msaa,
-		"albedo_layers": effect.albedo_layers,
-		"lighting_layers": effect.lighting_layers,
+		"albedo_layers": effect.albedo_layers.duplicate(true),
+		"lighting_layers": effect.lighting_layers.duplicate(true),
 	}
 
 
@@ -453,12 +461,11 @@ func _find_luma_extremes(result: Dictionary, layer: int = 0, alpha_threshold: fl
 	}
 
 
-func _assert_lighting_invariant(a: Dictionary, b: Dictionary, label: String) -> void:
+func _lighting_invariant_max_excess(a: Dictionary, b: Dictionary) -> Dictionary:
 	var size_a: Vector2i = a.size
 	var size_b: Vector2i = b.size
-	_check(size_a == size_b, label + ": capture sizes differ")
 	if size_a != size_b:
-		return
+		return { "size_match": false, "checked": 0, "max_excess": 0.0 }
 	var max_excess := 0.0
 	var checked := 0
 	for y in size_a.y:
@@ -481,8 +488,16 @@ func _assert_lighting_invariant(a: Dictionary, b: Dictionary, label: String) -> 
 				var excess: float = abs(va - vb) - allowed
 				if excess > max_excess:
 					max_excess = excess
-	_check(checked > 0, label + ": no covered pixels compared")
-	_check(max_excess <= 0.0, label + ": white lighting changed with albedo (excess " + str(max_excess) + ")")
+	return { "size_match": true, "checked": checked, "max_excess": max_excess }
+
+
+func _assert_lighting_invariant(a: Dictionary, b: Dictionary, label: String) -> void:
+	var result := _lighting_invariant_max_excess(a, b)
+	_check(result.size_match, label + ": capture sizes differ")
+	if not result.size_match:
+		return
+	_check(result.checked > 0, label + ": no covered pixels compared")
+	_check(result.max_excess <= 0.0, label + ": white lighting changed with albedo (excess " + str(result.max_excess) + ")")
 
 
 func _capture_color(view: Dictionary) -> Image:
@@ -598,10 +613,14 @@ func _test_independent_and_shared_views_and_callback_toggle() -> void:
 	_add_directional_light(view_c)
 	_add_directional_light(view_d)
 	await _wait_frames(4)
-	shared_effect.needs_albedo_lighting = false
-	await _wait_frames(3)
 	var result_c := await _read_effect(capture_c)
 	var result_d := await _read_effect(capture_d)
+	_check(result_c.has_albedo and result_c.has_lighting, "shared request must enable outputs on first view")
+	_check(result_d.has_albedo and result_d.has_lighting, "shared request must enable outputs on second view")
+	shared_effect.needs_albedo_lighting = false
+	await _wait_frames(3)
+	result_c = await _read_effect(capture_c)
+	result_d = await _read_effect(capture_d)
 	_check(not result_c.has_albedo and not result_d.has_albedo, "disabling shared request must free both views")
 	# Shared effect cleanup happens in callback; request again then cleanup.
 	shared_effect.needs_albedo_lighting = true
@@ -630,6 +649,62 @@ func _test_independent_and_shared_views_and_callback_toggle() -> void:
 	await _destroy_view(view_c)
 	await _destroy_view(view_d)
 	await _destroy_view(view_e)
+
+
+func _test_pre_opaque_and_clear_independence() -> void:
+	var view := _create_view()
+	_add_quad(view, _make_material(SHADER_BASE, { "albedo": Vector3(0.7, 0.3, 0.2) }))
+	_add_directional_light(view)
+	var pre_effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_OPAQUE, { "needs_albedo_lighting": true, "auto_capture": true })
+	var post_effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true, "auto_capture": true })
+	await _wait_frames(4)
+	var center := _center(view)
+	_check(pre_effect.compute_error.is_empty() and pre_effect.last_has_albedo and pre_effect.last_has_lighting, "PRE_OPAQUE must observe allocated outputs")
+	var pre_result := {
+		"size": pre_effect.last_size,
+		"albedo_layers": pre_effect.albedo_layers,
+		"lighting_layers": pre_effect.lighting_layers,
+	}
+	var pre_pair := _pixel_pair(pre_result, center.x, center.y)
+	_check(_close_color(pre_pair[0], Color(0, 0, 0, 0), 1e-4) and _close_color(pre_pair[1], Color(0, 0, 0, 0), 1e-4), "PRE_OPAQUE must observe cleared zeros")
+	var post_result := {
+		"size": post_effect.last_size,
+		"albedo_layers": post_effect.albedo_layers,
+		"lighting_layers": post_effect.lighting_layers,
+	}
+	var post_pair := _pixel_pair(post_result, center.x, center.y)
+	_check(_close(post_pair[0].a, 1.0) and _close(post_pair[1].a, 1.0), "POST_TRANSPARENT must observe covered opaque outputs")
+	await _destroy_view(view)
+
+	# BG_KEEP retains color but must still clear Albedo/Lighting before PRE_OPAQUE.
+	var keep_view := _create_view(Vector2i(SIZE, SIZE), { "bg_mode": Environment.BG_KEEP })
+	var keep_effect := _add_effect(keep_view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true })
+	var keep_quad := _add_quad(keep_view, _make_material(SHADER_BASE, { "albedo": Vector3(0.6, 0.2, 0.7) }))
+	_add_directional_light(keep_view)
+	await _wait_frames(4)
+	var keep_center := _center(keep_view)
+	var keep_result := await _read_effect(keep_effect)
+	var keep_pair := _pixel_pair(keep_result, keep_center.x, keep_center.y)
+	_check(_close(keep_pair[0].a, 1.0) and _close(keep_pair[1].a, 1.0), "BG_KEEP opaque region written")
+	keep_quad.visible = false
+	await _wait_frames(3)
+	var keep_cleared := await _read_effect(keep_effect)
+	var keep_cleared_pair := _pixel_pair(keep_cleared, keep_center.x, keep_center.y)
+	_check(_close_color(keep_cleared_pair[0], Color(0, 0, 0, 0), 1e-4) and _close_color(keep_cleared_pair[1], Color(0, 0, 0, 0), 1e-4), "BG_KEEP must still clear outputs when geometry disappears")
+	await _destroy_view(keep_view)
+
+	var canvas_view := _create_view(Vector2i(SIZE, SIZE), { "bg_mode": Environment.BG_CANVAS })
+	var canvas_effect := _add_effect(canvas_view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true })
+	_add_quad(canvas_view, _make_material(SHADER_BASE, { "albedo": Vector3(0.3, 0.7, 0.4) }))
+	_add_directional_light(canvas_view)
+	await _wait_frames(4)
+	var canvas_result := await _read_effect(canvas_effect)
+	var canvas_center := _center(canvas_view)
+	var canvas_pair := _pixel_pair(canvas_result, canvas_center.x, canvas_center.y)
+	var canvas_clear := _pixel_pair(canvas_result, 0, 0)
+	_check(_close(canvas_pair[0].a, 1.0) and _close(canvas_pair[1].a, 1.0), "BG_CANVAS opaque region written")
+	_check(_close_color(canvas_clear[0], Color(0, 0, 0, 0), 1e-4) and _close_color(canvas_clear[1], Color(0, 0, 0, 0), 1e-4), "BG_CANVAS background pixels stay cleared")
+	await _destroy_view(canvas_view)
 
 
 func _test_resize_reconfigure() -> void:
@@ -849,6 +924,19 @@ func _test_albedo_swap_invariance() -> void:
 		var pair_b := _pixel_pair(result_b, center.x, center.y)
 		_check(not _close_color(pair_a[0], pair_b[0], 0.05, false), config.name + ": Albedo must change with albedo")
 		_assert_lighting_invariant(result_a, result_b, config.name)
+		var negative := {
+			"size": result_a.size,
+			"albedo_layers": result_a.albedo_layers.duplicate(true),
+			"lighting_layers": result_a.lighting_layers.duplicate(true),
+		}
+		var neg_lighting: PackedByteArray = negative.lighting_layers[0].duplicate()
+		var neg_offset: int = (center.y * result_a.size.x + center.x) * 8
+		neg_lighting.encode_half(neg_offset, 2.0)
+		neg_lighting.encode_half(neg_offset + 2, 2.0)
+		neg_lighting.encode_half(neg_offset + 4, 2.0)
+		negative.lighting_layers[0] = neg_lighting
+		var neg_check := _lighting_invariant_max_excess(result_a, negative)
+		_check(neg_check.size_match and neg_check.checked > 0 and neg_check.max_excess > 0.0, config.name + ": invariant must reject changed white lighting")
 
 	# Shadowed regions must also keep white lighting invariant.
 	var shadow_view := _create_view(Vector2i(SIZE, SIZE), { "perspective": true })
@@ -950,7 +1038,8 @@ func _test_lighting_paths_smoke() -> void:
 	# Area light (LTC).
 	var area_view := _create_view()
 	var area_effect := _add_effect(area_view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true })
-	_add_quad(area_view, _make_material(SHADER_BASE, { "albedo": Vector3(0.7, 0.5, 0.3), "metallic": 0.2, "roughness": 0.5, "specular": 0.5 }))
+	var area_material := _make_material(SHADER_BASE, { "albedo": Vector3(0.7, 0.5, 0.3), "metallic": 0.2, "roughness": 0.5, "specular": 0.5 })
+	_add_quad(area_view, area_material)
 	var area_light := AreaLight3D.new()
 	area_light.area_size = Vector2(1.0, 1.0)
 	area_light.light_energy = 2.0
@@ -963,6 +1052,12 @@ func _test_lighting_paths_smoke() -> void:
 	_check(_close(area_pair[0].a, 1.0) and _close(area_pair[1].a, 1.0), "area light path must write split outputs")
 	_check(_close_color(area_pair[0], Color(0.7, 0.5, 0.3, 1.0), 4e-2), "area light albedo")
 	_check(area_pair[1].r + area_pair[1].g + area_pair[1].b > 0.05, "area light white lighting should be nonzero")
+	area_material.set_shader_parameter("albedo", Vector3(0.2, 0.35, 0.8))
+	await _wait_frames(4)
+	var area_swap := await _read_effect(area_effect)
+	var area_pair_b := _pixel_pair(area_swap, area_center.x, area_center.y)
+	_check(not _close_color(area_pair[0], area_pair_b[0], 0.05, false), "area light Albedo must change with albedo")
+	_assert_lighting_invariant(area_result, area_swap, "area LTC")
 	await _destroy_view(area_view)
 
 	var cases := [
@@ -985,6 +1080,12 @@ func _test_lighting_paths_smoke() -> void:
 		_check(pair[1].r + pair[1].g + pair[1].b > 0.01, test_case.name + ": white lighting must be nonzero")
 		var expected_albedo: Vector3 = test_case.params["albedo"]
 		_check(_close_color(pair[0], Color(expected_albedo.x, expected_albedo.y, expected_albedo.z, 1.0), 5e-2), test_case.name + ": albedo should match material")
+		material.set_shader_parameter("albedo", Vector3(expected_albedo.z, expected_albedo.x, expected_albedo.y))
+		await _wait_frames(4)
+		var swap_result := await _read_effect(effect)
+		var swap_pair := _pixel_pair(swap_result, center.x, center.y)
+		_check(not _close_color(pair[0], swap_pair[0], 0.05, false), test_case.name + ": Albedo must change with albedo")
+		_assert_lighting_invariant(result, swap_result, test_case.name)
 		await _destroy_view(view)
 
 	# SSIL and SSR paths.
@@ -1002,7 +1103,16 @@ func _test_lighting_paths_smoke() -> void:
 	var ss_center := _center(ss_view)
 	var ss_pair := _pixel_pair(ss_result, ss_center.x, ss_center.y)
 	_check(_close(ss_pair[0].a, 1.0) and _close(ss_pair[1].a, 1.0), "SSIL/SSR view must keep split outputs")
-	_check(ss_pair[1].r + ss_pair[1].g + ss_pair[1].b > 0.0, "SSIL/SSR white lighting must be finite/nonzero")
+	_check(is_finite(ss_pair[1].r) and is_finite(ss_pair[1].g) and is_finite(ss_pair[1].b), "SSIL/SSR white lighting must be finite")
+	_check(ss_pair[1].r + ss_pair[1].g + ss_pair[1].b > 0.0, "SSIL/SSR white lighting must be nonzero")
+	ss_view.environment.ssil_enabled = false
+	ss_view.environment.ssr_enabled = false
+	await _wait_frames(6)
+	var ss_plain := await _read_effect(ss_effect)
+	var ss_plain_pair := _pixel_pair(ss_plain, ss_center.x, ss_center.y)
+	_check(_close(ss_plain_pair[0].a, 1.0) and _close(ss_plain_pair[1].a, 1.0), "SSIL/SSR disabled view keeps split outputs")
+	_check(is_finite(ss_plain_pair[1].r) and is_finite(ss_plain_pair[1].g) and is_finite(ss_plain_pair[1].b), "SSIL/SSR disabled white lighting must be finite")
+	_check(_close_color(ss_plain_pair[0], Color(0.6, 0.4, 0.3, 1.0), 4e-2), "SSIL/SSR toggle must not change Albedo")
 	await _destroy_view(ss_view)
 
 	# Reflection probe does not run compositor callbacks for probe faces and keeps main view valid.
@@ -1231,6 +1341,7 @@ func _test_msaa_and_stages() -> void:
 		var edge_result := await _read_effect(edge_effect)
 		var partial_found := false
 		var fallback_alpha_ok := true
+		var fallback_rgb_ok := true
 		for y in SIZE:
 			for x in SIZE:
 				var edge_pair := _pixel_pair(edge_result, x, y)
@@ -1240,8 +1351,16 @@ func _test_msaa_and_stages() -> void:
 					partial_found = true
 					if not _close(el.a, 0.5 * ea.a, 0.08):
 						fallback_alpha_ok = false
+					if ea.a > 0.25:
+						var unpre_albedo := Color(ea.r / ea.a, ea.g / ea.a, ea.b / ea.a, 1.0)
+						var unpre_light := Color(el.r / ea.a, el.g / ea.a, el.b / ea.a, 1.0)
+						if not _close_color(unpre_albedo, Color(0.2, 0.4, 0.6), 0.1, false):
+							fallback_rgb_ok = false
+						if not _close_color(unpre_light, Color(1.0, 1.0, 1.0), 0.1, false):
+							fallback_rgb_ok = false
 		_check(partial_found, msaa_case.name + ": rotated fallback quad must produce MSAA edge coverage")
 		_check(fallback_alpha_ok, msaa_case.name + ": fallback MSAA edge Lighting.a must equal 0.5 * Albedo.a")
+		_check(fallback_rgb_ok, msaa_case.name + ": fallback MSAA edge RGB must scale with Albedo.a coverage")
 		await _destroy_view(edge_view)
 
 		# Split MSAA edge coverage: both alphas equal coverage.
@@ -1251,8 +1370,11 @@ func _test_msaa_and_stages() -> void:
 		_add_directional_light(split_edge_view, 1.0)
 		await _wait_frames(4)
 		var split_edge_result := await _read_effect(split_edge_effect)
+		var split_edge_center := _center(split_edge_view)
+		var split_center_pair := _pixel_pair(split_edge_result, split_edge_center.x, split_edge_center.y)
 		partial_found = false
 		var split_alpha_ok := true
+		var split_rgb_ok := true
 		for y in SIZE:
 			for x in SIZE:
 				var edge_pair := _pixel_pair(split_edge_result, x, y)
@@ -1262,8 +1384,16 @@ func _test_msaa_and_stages() -> void:
 					partial_found = true
 					if not _close(el.a, ea.a, 0.08):
 						split_alpha_ok = false
+					if ea.a > 0.25:
+						var unpre_albedo := Color(ea.r / ea.a, ea.g / ea.a, ea.b / ea.a, 1.0)
+						var unpre_light := Color(el.r / ea.a, el.g / ea.a, el.b / ea.a, 1.0)
+						if not _close_color(unpre_albedo, Color(0.3, 0.5, 0.7), 0.1, false):
+							split_rgb_ok = false
+						if not _close_color(unpre_light, split_center_pair[1], 0.12, false):
+							split_rgb_ok = false
 		_check(partial_found, msaa_case.name + ": rotated split quad must produce MSAA edge coverage")
 		_check(split_alpha_ok, msaa_case.name + ": split MSAA edge Lighting.a must equal Albedo.a")
+		_check(split_rgb_ok, msaa_case.name + ": split MSAA edge RGB must scale with Albedo.a coverage")
 		await _destroy_view(split_edge_view)
 
 	# Mixed split/fallback MSAA edge: mode ratio is weighted average between 0.5 and 1.
@@ -1276,24 +1406,37 @@ func _test_msaa_and_stages() -> void:
 	_add_directional_light(mixed_view, 1.0)
 	await _wait_frames(4)
 	var mixed_result := await _read_effect(mixed_effect)
-	var mixed_found := false
-	var mixed_ratio_ok := true
-	for y in SIZE:
-		for x in SIZE:
-			var mp := _pixel_pair(mixed_result, x, y)
-			var ma: Color = mp[0]
-			var ml: Color = mp[1]
-			if ma.a > 0.6 and ml.a > 0.5 * ma.a + 0.05 and ml.a < ma.a - 0.05:
-				mixed_found = true
+	if mixed_result.msaa != Viewport.MSAA_4X and _is_software_renderer():
+		_skip("4x MSAA not supported; skipping mixed split/fallback MSAA edge")
+	else:
+		_check(mixed_result.msaa == Viewport.MSAA_4X, "mixed split/fallback view must apply 4x MSAA")
+		var covered := 0
+		var mixed_found := false
+		var mixed_ratio_ok := true
+		for y in SIZE:
+			for x in SIZE:
+				var mp := _pixel_pair(mixed_result, x, y)
+				var ma: Color = mp[0]
+				var ml: Color = mp[1]
+				if ma.a <= 0.05:
+					continue
+				covered += 1
 				var ratio := ml.a / ma.a
 				if ratio < 0.45 or ratio > 1.05:
 					mixed_ratio_ok = false
-	_check(mixed_found, "mixed split/fallback MSAA boundary should produce weighted mode alpha")
-	_check(mixed_ratio_ok, "mixed MSAA mode ratio must stay between fallback 0.5 and split 1.0")
+				if ratio > 0.55 and ratio < 0.95:
+					mixed_found = true
+		_check(covered > 0, "mixed split/fallback MSAA must produce covered pixels")
+		_check(mixed_found, "mixed split/fallback MSAA boundary should produce intermediate mode alpha")
+		_check(mixed_ratio_ok, "all covered MSAA pixels must have mode ratio between fallback 0.5 and split 1.0")
 	await _destroy_view(mixed_view)
 
-	# Stage stability with MSAA: POST_OPAQUE/POST_SKY/PRE_TRANSPARENT/POST_TRANSPARENT see identical resolved values.
-	var stage_view := _create_view(Vector2i(SIZE, SIZE), { "msaa": Viewport.MSAA_4X })
+	await _run_stage_stability(Viewport.MSAA_DISABLED, "non-MSAA")
+	await _run_stage_stability(Viewport.MSAA_4X, "4x MSAA")
+
+
+func _run_stage_stability(msaa_mode: Viewport.MSAA, label: String) -> void:
+	var stage_view := _create_view(Vector2i(SIZE, SIZE), { "msaa": msaa_mode })
 	_add_quad(stage_view, _make_material(SHADER_BASE, { "albedo": Vector3(0.55, 0.45, 0.35), "specular": 0.0 }))
 	_add_directional_light(stage_view, 1.0)
 	var stage_effects: Array[CompositorEffect] = []
@@ -1305,12 +1448,18 @@ func _test_msaa_and_stages() -> void:
 	]:
 		stage_effects.append(_add_effect(stage_view, callback_type, { "needs_albedo_lighting": true, "auto_capture": true }))
 	await _wait_frames(5)
+	if msaa_mode != Viewport.MSAA_DISABLED and stage_effects[0].last_msaa != msaa_mode:
+		if _is_software_renderer():
+			_skip(label + " not supported; skipping stage stability")
+			await _destroy_view(stage_view)
+			return
+		_check(false, label + ": requested MSAA mode applied")
 	var stage_center := _center(stage_view)
 	var reference: Array = []
 	for i in stage_effects.size():
 		var eff: CompositorEffect = stage_effects[i]
-		_check(eff.compute_error.is_empty(), "stage effect compute error")
-		_check(eff.last_has_albedo and eff.last_has_lighting, "stage effect capture valid")
+		_check(eff.compute_error.is_empty(), label + " stage effect compute error")
+		_check(eff.last_has_albedo and eff.last_has_lighting, label + " stage effect capture valid")
 		var result := {
 			"has_albedo": eff.last_has_albedo,
 			"has_lighting": eff.last_has_lighting,
@@ -1324,8 +1473,8 @@ func _test_msaa_and_stages() -> void:
 		if i == 0:
 			reference = stage_pair
 		else:
-			_check(_close_color(stage_pair[0], reference[0], 4e-2), "stage " + str(i) + " Albedo stable with MSAA")
-			_check(_close_color(stage_pair[1], reference[1], 4e-2), "stage " + str(i) + " Lighting stable with MSAA")
+			_check(_close_color(stage_pair[0], reference[0], 4e-2), label + " stage " + str(i) + " Albedo stable")
+			_check(_close_color(stage_pair[1], reference[1], 4e-2), label + " stage " + str(i) + " Lighting stable")
 	await _destroy_view(stage_view)
 
 
@@ -1338,45 +1487,51 @@ func _enable_multiview(view: Dictionary) -> void:
 
 
 func _test_multiview_and_combined_outputs() -> void:
-	var view := _create_view(Vector2i(SIZE, SIZE), { "perspective": true })
-	var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true, "needs_render_object_id": true })
-	_add_quad(view, _make_material(SHADER_BASE, { "albedo": Vector3(0.6, 0.3, 0.2), "specular": 0.0 }))
-	_add_directional_light(view, 1.0)
-	await _wait_frames(4)
-	_enable_multiview(view)
-	await _wait_frames(6)
-	var result := await _read_effect(effect)
-	_check(result.view_count == 2, "multiview viewport must report two views")
-	_check(result.has_albedo and result.has_lighting, "multiview must expose albedo/lighting")
-	_check(effect.has_render_object_id and effect.render_object_id_texture.is_valid(), "combined ROID+AL multiview must expose both textures")
-	_check(result.albedo_layers.size() == 2 and result.lighting_layers.size() == 2, "multiview must read both layers")
-	_check(effect.layer_rid_valid.size() == 2 and effect.layer_rid_valid[0] and effect.layer_rid_valid[1], "multiview layer accessors valid")
-	var center := _center(view)
-	for layer in 2:
-		var pair := _pixel_pair(result, center.x, center.y, layer)
-		_check(_close(pair[0].a, 1.0) and _close(pair[1].a, 1.0), "multiview layer " + str(layer) + " split alpha")
-		_check(_close_color(pair[0], Color(0.6, 0.3, 0.2, 1.0), 4e-2), "multiview layer " + str(layer) + " albedo")
-		var layer0_pair := _pixel_pair(result, center.x, center.y, 0)
-		_check(_close_color(pair[0], layer0_pair[0], 4e-2) and _close_color(pair[1], layer0_pair[1], 4e-2), "multiview layers should match with identical projections")
-	await _destroy_view(view)
+	if _supports_multiview():
+		var view := _create_view(Vector2i(SIZE, SIZE), { "perspective": true })
+		var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true, "needs_render_object_id": true })
+		_add_quad(view, _make_material(SHADER_BASE, { "albedo": Vector3(0.6, 0.3, 0.2), "specular": 0.0 }))
+		_add_directional_light(view, 1.0)
+		await _wait_frames(4)
+		_enable_multiview(view)
+		await _wait_frames(6)
+		var result := await _read_effect(effect)
+		_check(result.view_count == 2, "multiview viewport must report two views")
+		_check(result.has_albedo and result.has_lighting, "multiview must expose albedo/lighting")
+		_check(effect.has_render_object_id and effect.render_object_id_texture.is_valid(), "combined ROID+AL multiview must expose both textures")
+		_check(result.albedo_layers.size() == 2 and result.lighting_layers.size() == 2, "multiview must read both layers")
+		_check(effect.layer_rid_valid.size() == 2 and effect.layer_rid_valid[0] and effect.layer_rid_valid[1], "multiview layer accessors valid")
+		var center := _center(view)
+		for layer in 2:
+			var pair := _pixel_pair(result, center.x, center.y, layer)
+			_check(_close(pair[0].a, 1.0) and _close(pair[1].a, 1.0), "multiview layer " + str(layer) + " split alpha")
+			_check(_close_color(pair[0], Color(0.6, 0.3, 0.2, 1.0), 4e-2), "multiview layer " + str(layer) + " albedo")
+			var layer0_pair := _pixel_pair(result, center.x, center.y, 0)
+			_check(_close_color(pair[0], layer0_pair[0], 4e-2) and _close_color(pair[1], layer0_pair[1], 4e-2), "multiview layers should match with identical projections")
+		await _destroy_view(view)
 
-	# Multiview with MSAA requires per-layer 2D slice resolve.
-	var msaa_mv := _create_view(Vector2i(SIZE, SIZE), { "msaa": Viewport.MSAA_4X, "perspective": true })
-	var msaa_mv_effect := _add_effect(msaa_mv, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true })
-	_add_quad(msaa_mv, _make_material(SHADER_BASE, { "albedo": Vector3(0.4, 0.5, 0.6), "specular": 0.0 }))
-	_add_directional_light(msaa_mv, 1.0)
-	await _wait_frames(4)
-	_enable_multiview(msaa_mv)
-	await _wait_frames(6)
-	var msaa_mv_result := await _read_effect(msaa_mv_effect)
-	_check(msaa_mv_result.view_count == 2 and msaa_mv_result.albedo_layers.size() == 2, "MSAA multiview layers")
-	_check(msaa_mv_result.msaa == Viewport.MSAA_4X, "MSAA multiview requested mode applied")
-	var msaa_center := _center(msaa_mv)
-	for layer in 2:
-		var pair := _pixel_pair(msaa_mv_result, msaa_center.x, msaa_center.y, layer)
-		_check(_close(pair[0].a, 1.0) and _close(pair[1].a, 1.0), "MSAA multiview layer " + str(layer) + " alpha")
-		_check(_close_color(pair[0], Color(0.4, 0.5, 0.6, 1.0), 4e-2), "MSAA multiview layer " + str(layer) + " albedo")
-	await _destroy_view(msaa_mv)
+		# Multiview with MSAA requires per-layer 2D slice resolve.
+		var msaa_mv := _create_view(Vector2i(SIZE, SIZE), { "msaa": Viewport.MSAA_4X, "perspective": true })
+		var msaa_mv_effect := _add_effect(msaa_mv, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true })
+		_add_quad(msaa_mv, _make_material(SHADER_BASE, { "albedo": Vector3(0.4, 0.5, 0.6), "specular": 0.0 }))
+		_add_directional_light(msaa_mv, 1.0)
+		await _wait_frames(4)
+		_enable_multiview(msaa_mv)
+		await _wait_frames(6)
+		var msaa_mv_result := await _read_effect(msaa_mv_effect)
+		if msaa_mv_result.msaa != Viewport.MSAA_4X and _is_software_renderer():
+			_skip("4x MSAA multiview not supported; skipping MSAA multiview checks")
+		else:
+			_check(msaa_mv_result.view_count == 2 and msaa_mv_result.albedo_layers.size() == 2, "MSAA multiview layers")
+			_check(msaa_mv_result.msaa == Viewport.MSAA_4X, "MSAA multiview requested mode applied")
+			var msaa_center := _center(msaa_mv)
+			for layer in 2:
+				var pair := _pixel_pair(msaa_mv_result, msaa_center.x, msaa_center.y, layer)
+				_check(_close(pair[0].a, 1.0) and _close(pair[1].a, 1.0), "MSAA multiview layer " + str(layer) + " alpha")
+				_check(_close_color(pair[0], Color(0.4, 0.5, 0.6, 1.0), 4e-2), "MSAA multiview layer " + str(layer) + " albedo")
+		await _destroy_view(msaa_mv)
+	else:
+		_skip("multiview unsupported; skipping multiview output checks")
 
 	# AL and ROID enabled in both orders stay valid.
 	var al_first := _create_view()
@@ -1431,10 +1586,13 @@ func _test_lazy_shader_group_transitions_and_debug_modes() -> void:
 	_check(separate_effect.callback_count > 0, "separate specular effect ran")
 
 	# Advanced multiview transition after AL already enabled.
-	_enable_multiview(view)
-	await _wait_frames(6)
-	result = await _read_effect(effect)
-	_check(result.view_count == 2 and result.albedo_layers.size() == 2, "AL after multiview transition")
+	if _supports_multiview():
+		_enable_multiview(view)
+		await _wait_frames(6)
+		result = await _read_effect(effect)
+		_check(result.view_count == 2 and result.albedo_layers.size() == 2, "AL after multiview transition")
+	else:
+		_skip("multiview unsupported; skipping AL after multiview transition")
 	await _destroy_view(view)
 
 	# SDFGI triggers external enable_advanced_shader_group() cascade.
@@ -1475,6 +1633,7 @@ func _test_lazy_shader_group_transitions_and_debug_modes() -> void:
 
 func _test_separate_specular_and_motion_layouts() -> void:
 	var view := _create_view()
+	view.environment.background_color = Color(0.2, 0.8, 0.3)
 	view.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	view.environment.ambient_light_color = Color(0.4, 0.4, 0.4)
 	view.environment.ambient_light_energy = 0.4
@@ -1489,6 +1648,8 @@ func _test_separate_specular_and_motion_layouts() -> void:
 	_check(_close(pair[0].a, 1.0) and _close(pair[1].a, 1.0), "lit separate specular must use split outputs")
 	_check(_close_color(pair[0], Color(0.6, 0.4, 0.2, 1.0), 4e-2), "lit separate specular albedo")
 	_check(pair[1].r + pair[1].g + pair[1].b > 0.1, "lit separate specular lighting")
+	var clear_pair := _pixel_pair(result, 0, 0)
+	_check(_close_color(clear_pair[0], Color(0, 0, 0, 0), 1e-4) and _close_color(clear_pair[1], Color(0, 0, 0, 0), 1e-4), "non-black background clear must not leak into AL outputs with unused slots")
 	await _destroy_view(view)
 
 	if _is_software_renderer():
@@ -1496,6 +1657,7 @@ func _test_separate_specular_and_motion_layouts() -> void:
 		return
 	# AL + separate specular + motion pass with an animated surface and FSR2 upscaling.
 	var motion_view := _create_view(Vector2i(SIZE * 4, SIZE * 4))
+	motion_view.environment.background_color = Color(0.7, 0.2, 0.5)
 	motion_view.viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
 	motion_view.viewport.scaling_3d_scale = 0.5
 	var motion_effect := _add_effect(motion_view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_albedo_lighting": true })
@@ -1521,12 +1683,20 @@ void vertex() {
 	if motion_result.has_albedo and motion_result.size.x > 0:
 		var motion_pair := _pixel_pair(motion_result, motion_result.size.x / 2, motion_result.size.y / 2)
 		_check(motion_pair[0].a > 0.5 and motion_pair[1].a > 0.5, "FSR2 motion pass pixel coverage")
+		var motion_clear := _pixel_pair(motion_result, 0, 0)
+		_check(_close_color(motion_clear[0], Color(0, 0, 0, 0), 1e-4) and _close_color(motion_clear[1], Color(0, 0, 0, 0), 1e-4), "FSR2 motion pass clear must not leak background color into AL outputs")
 	await _destroy_view(motion_view)
 
 
 func _is_software_renderer() -> bool:
 	var adapter := RenderingServer.get_video_adapter_name().to_lower()
 	return adapter.contains("llvmpipe") or adapter.contains("swiftshader") or adapter.contains("software")
+
+
+func _supports_multiview() -> bool:
+	var rd := RenderingServer.get_rendering_device()
+	# RenderingDevice::SUPPORTS_MULTIVIEW is the first Features enum value; it is not exposed as a script constant.
+	return rd != null and rd.has_feature(0)
 
 
 func _test_msaa_8x_if_supported() -> void:
@@ -1550,6 +1720,7 @@ func _test_msaa_8x_if_supported() -> void:
 func _run() -> void:
 	await _test_request_off_and_lifecycle()
 	await _test_independent_and_shared_views_and_callback_toggle()
+	await _test_pre_opaque_and_clear_independence()
 	await _test_resize_reconfigure()
 	await _test_unshaded_and_alpha_contract()
 	await _test_emissive_and_custom_light()

@@ -1701,7 +1701,7 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
 	WhiteLightState white_state = WhiteLightState(hvec3(0.0), hvec3(0.0), hvec3(1.0), hvec3(1.0));
 	vec3 mrt_white_lighting = vec3(0.0, 0.0, 0.0);
 	vec3 white_ambient = vec3(0.0, 0.0, 0.0);
@@ -1957,9 +1957,10 @@ void fragment_shader(in SceneData scene_data) {
 								diffuse_light_discarded,
 								direct_specular_light
 #if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
-								, fake_white
+								,
+								fake_white
 #endif
-								);
+						);
 #if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
 						white_state.specular += fake_white.specular;
 #endif
@@ -2242,8 +2243,8 @@ void fragment_shader(in SceneData scene_data) {
 	}
 
 #if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
-		white_ambient = ambient_light;
-		white_indirect_specular = indirect_specular_light;
+	white_ambient = ambient_light;
+	white_indirect_specular = indirect_specular_light;
 #endif
 
 	//finalize ambient light here
@@ -2893,9 +2894,10 @@ void fragment_shader(in SceneData scene_data) {
 					diffuse_light,
 					direct_specular_light
 #if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
-					, white_state
+					,
+					white_state
 #endif
-					);
+			);
 		}
 #endif // USE_VERTEX_LIGHTING
 	}
@@ -2959,9 +2961,10 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 						diffuse_light, direct_specular_light
 #if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
-						, white_state
+						,
+						white_state
 #endif
-						);
+				);
 			}
 		}
 	}
@@ -3024,9 +3027,10 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 						diffuse_light, direct_specular_light
 #if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
-						, white_state
+						,
+						white_state
 #endif
-						);
+				);
 			}
 		}
 	}
@@ -3089,9 +3093,10 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 						diffuse_light, direct_specular_light
 #if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
-						, white_state
+						,
+						white_state
 #endif
-						);
+				);
 			}
 		}
 	}

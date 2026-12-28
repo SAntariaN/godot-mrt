@@ -110,14 +110,13 @@ TEST_CASE("[AlbedoLightingMRT] Color pass attachment layout and usage helpers") 
 	CHECK(Layout::get_attachment_count(false, true) == 5);
 	CHECK(Layout::get_attachment_count(true, true) == 6);
 
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_ALBEDO, false, false) == UINT32_MAX);
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_LIGHTING, false, false) == UINT32_MAX);
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_RENDER_OBJECT_ID, false, false) == UINT32_MAX);
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_ALBEDO, false, true) == 3);
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_LIGHTING, false, true) == 4);
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_RENDER_OBJECT_ID, true, false) == 3);
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_ALBEDO, true, true) == 4);
-	CHECK(Layout::get_attachment_index(Layout::ATTACHMENT_LIGHTING, true, true) == 5);
+	CHECK(Layout::is_attachment_count_supported(4, false, false));
+	CHECK_FALSE(Layout::is_attachment_count_supported(2, false, false));
+	CHECK(Layout::is_attachment_count_supported(4, true, false));
+	CHECK_FALSE(Layout::is_attachment_count_supported(4, false, true));
+	CHECK(Layout::is_attachment_count_supported(5, false, true));
+	CHECK_FALSE(Layout::is_attachment_count_supported(5, true, true));
+	CHECK(Layout::is_attachment_count_supported(6, true, true));
 
 	CHECK(Layout::get_albedo_lighting_format() == RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 

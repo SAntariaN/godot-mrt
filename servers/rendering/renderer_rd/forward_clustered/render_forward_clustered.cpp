@@ -136,19 +136,47 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_albedo_lig
 	const RD::DataFormat format = ForwardClusteredColorPassLayout::get_albedo_lighting_format();
 	const uint32_t single_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(msaa, false, can_be_storage);
 
-	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO)) {
+	const bool has_albedo = render_buffers->get_albedo_texture().is_valid();
+	if (!has_albedo) {
 		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, format, single_usage);
+		if (!render_buffers->get_albedo_texture().is_valid()) {
+			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+			WARN_PRINT_ONCE("Failed to create the Forward+ albedo output texture.");
+			return;
+		}
 	}
-	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING)) {
+	const bool has_lighting = render_buffers->get_lighting_texture().is_valid();
+	if (!has_lighting) {
 		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, format, single_usage);
+		if (!render_buffers->get_lighting_texture().is_valid()) {
+			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+			if (!has_albedo) {
+				render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+			}
+			WARN_PRINT_ONCE("Failed to create the Forward+ lighting output texture.");
+			return;
+		}
 	}
 	if (msaa) {
 		const uint32_t msaa_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(false, true, can_be_storage);
 		if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA)) {
 			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA, format, msaa_usage, render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
 		}
+		if (!render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA).is_valid()) {
+			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA);
+			if (!has_albedo) {
+				render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+			}
+			WARN_PRINT_ONCE("Failed to create the Forward+ multisampled albedo output texture.");
+			return;
+		}
 		if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA)) {
 			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA, format, msaa_usage, render_buffers->get_texture_samples(), Size2i(), 0, 1, true, true);
+		}
+		if (!render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA).is_valid()) {
+			render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA);
+			WARN_PRINT_ONCE("Failed to create the Forward+ multisampled lighting output texture.");
+			return;
 		}
 	}
 }
@@ -324,10 +352,10 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 	}
 
 #ifdef DEBUG_ENABLED
-	// Verify runtime framebuffers match the shared static layout helper. VRS appends a
-	// trailing fragment density attachment not represented by the layout builder yet
-	// (pre-existing divergence), so it is excluded here.
-	if (!vrs_texture.is_valid()) {
+	// Verify runtime framebuffers match the shared static layout helper. Only opt-in AL views
+	// pay for this check; VRS appends a trailing fragment density attachment not represented by
+	// the layout builder yet (pre-existing divergence), so it is excluded here.
+	if (albedo_lighting_pass && !vrs_texture.is_valid()) {
 		const RD::TextureSamples samples = use_msaa ? render_buffers->get_texture_samples() : RD::TEXTURE_SAMPLES_1;
 		const bool multisampling = samples > RD::TEXTURE_SAMPLES_1;
 		const RD::DataFormat depth_format = RenderSceneBuffersRD::get_depth_format(false, multisampling, render_buffers->get_can_be_storage());
@@ -2104,8 +2132,8 @@ bool RenderForwardClustered::_can_enable_albedo_lighting(bool p_render_object_id
 		max_framebuffer_color_attachments = RD::get_singleton()->limit_get(RD::LIMIT_MAX_FRAMEBUFFER_COLOR_ATTACHMENTS);
 	}
 
-	const uint32_t required_color_attachments = ForwardClusteredColorPassLayout::get_attachment_count(p_render_object_id, true);
-	if (max_framebuffer_color_attachments < required_color_attachments) {
+	if (!ForwardClusteredColorPassLayout::is_attachment_count_supported(max_framebuffer_color_attachments, p_render_object_id, true)) {
+		const uint32_t required_color_attachments = ForwardClusteredColorPassLayout::get_attachment_count(p_render_object_id, true);
 		WARN_PRINT_ONCE(vformat("Forward+ albedo and lighting outputs require %d color attachments, but the rendering device supports %d. Disabling them.", required_color_attachments, max_framebuffer_color_attachments));
 		return false;
 	}
@@ -2123,6 +2151,14 @@ bool RenderForwardClustered::_can_enable_albedo_lighting(bool p_render_object_id
 		const uint32_t msaa_usage = ForwardClusteredColorPassLayout::get_albedo_lighting_usage_bits(false, true, can_be_storage);
 		if (!rd->texture_is_format_supported_for_usage(format, msaa_usage)) {
 			WARN_PRINT_ONCE("The rendering device does not support multisampled RGBA16F attachments required for Forward+ albedo and lighting outputs. Disabling them.");
+			return false;
+		}
+		RD::TextureFormat texture_format;
+		texture_format.format = format;
+		texture_format.usage_bits = msaa_usage;
+		texture_format.samples = p_render_buffers->get_texture_samples();
+		if (rd->texture_get_nearest_supported_samples(texture_format) != texture_format.samples) {
+			WARN_PRINT_ONCE("The rendering device does not support the MSAA sample count required for Forward+ albedo and lighting outputs. Disabling them.");
 			return false;
 		}
 	}
@@ -2366,10 +2402,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// May have changed due to the above (light buffer enlarged, as an example).
 	_update_render_base_uniform_set();
 
-	if (render_object_id) {
-		scene_shader.enable_render_object_id_shader_group();
-	}
-
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
 	render_list[RENDER_LIST_MOTION].sort_by_key();
@@ -2442,10 +2474,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (using_sss || using_separate_specular || scene_state.used_lightmap || scene_state.lightmaps_used > 0 || using_voxelgi || global_surface_data.sss_used) {
 		scene_shader.enable_advanced_shader_group(p_render_data->scene_data->view_count > 1);
-	}
-
-	if (render_object_id) {
-		scene_shader.enable_render_object_id_shader_group();
 	}
 
 	// Update the global pipeline requirements with all the features found to be in use in this scene.
@@ -5251,8 +5279,12 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				const uint32_t albedo_lighting_iterations = (p_global.use_albedo_lighting && !alpha) ? 2 : 1;
 				const uint32_t separate_specular_iterations = p_global.use_separate_specular && advanced_enabled ? 2 : 1;
 				const uint32_t motion_vectors_iterations = p_global.use_motion_vectors && advanced_enabled ? 2 : 1;
+				const bool combined_supported = ForwardClusteredColorPassLayout::is_attachment_count_supported(max_framebuffer_color_attachments, true, true);
 				for (uint32_t albedo_lighting = 0; albedo_lighting < albedo_lighting_iterations; albedo_lighting++) {
 					for (uint32_t render_object_id = 0; render_object_id < render_object_id_iterations; render_object_id++) {
+						if (albedo_lighting && render_object_id && !combined_supported) {
+							continue;
+						}
 						pipeline_key.color_pass_flags = base_color_pass_flags;
 						if (albedo_lighting) {
 							pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_ALBEDO_LIGHTING;

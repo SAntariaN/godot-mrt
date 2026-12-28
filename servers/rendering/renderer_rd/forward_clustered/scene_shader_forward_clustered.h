@@ -416,7 +416,6 @@ public:
 	void enable_advanced_shader_group(bool p_needs_multiview = false);
 	bool is_multiview_shader_group_enabled() const;
 	bool is_advanced_shader_group_enabled(bool p_multiview) const;
-	void enable_render_object_id_shader_group();
 	void update_color_pass_optional_shader_groups(bool p_albedo_lighting, bool p_render_object_id);
 	uint32_t get_pipeline_compilations(RSE::PipelineSource p_source);
 	RID get_default_shader_rd(bool p_is_multiview = false);

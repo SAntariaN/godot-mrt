@@ -829,7 +829,7 @@ RID RenderSceneBuffersRD::get_render_object_id_layer(uint32_t p_layer) {
 }
 
 bool RenderSceneBuffersRD::has_albedo_texture() const {
-	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO) && get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO).is_valid();
 }
 
 RID RenderSceneBuffersRD::get_albedo_texture() const {
@@ -847,7 +847,7 @@ RID RenderSceneBuffersRD::get_albedo_layer(uint32_t p_layer) {
 }
 
 bool RenderSceneBuffersRD::has_lighting_texture() const {
-	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING) && get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING).is_valid();
 }
 
 RID RenderSceneBuffersRD::get_lighting_texture() const {

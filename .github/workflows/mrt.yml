@@ -3,6 +3,8 @@ on:
   push:
     branches: [mrt]
     tags: ['*-mrt.*']
+  pull_request:
+    branches: [mrt]
   workflow_dispatch:
 
 concurrency:

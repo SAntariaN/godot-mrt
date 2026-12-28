@@ -1053,9 +1053,9 @@ SceneShaderForwardClustered::ShaderGroup SceneShaderForwardClustered::get_color_
 	const bool albedo_lighting = albedo_lighting_group && !combined;
 
 	const ShaderGroup base = combined ? SHADER_GROUP_RENDER_OBJECT_ID_ALBEDO_LIGHTING_BASE
-			: albedo_lighting                 ? SHADER_GROUP_ALBEDO_LIGHTING_BASE
-			: render_object_id                ? SHADER_GROUP_RENDER_OBJECT_ID_BASE
-											  : SHADER_GROUP_BASE;
+			: albedo_lighting		  ? SHADER_GROUP_ALBEDO_LIGHTING_BASE
+			: render_object_id		  ? SHADER_GROUP_RENDER_OBJECT_ID_BASE
+									  : SHADER_GROUP_BASE;
 
 	if (advanced_group && multiview_group) {
 		return ShaderGroup(int(base) + 3);
@@ -1148,10 +1148,6 @@ bool SceneShaderForwardClustered::is_advanced_shader_group_enabled(bool p_multiv
 	} else {
 		return shader.is_group_enabled(SHADER_GROUP_ADVANCED);
 	}
-}
-
-void SceneShaderForwardClustered::enable_render_object_id_shader_group() {
-	_reconcile_optional_shader_groups();
 }
 
 uint32_t SceneShaderForwardClustered::get_pipeline_compilations(RSE::PipelineSource p_source) {

@@ -222,10 +222,12 @@ func _cleanup_compute(rd: RenderingDevice) -> void:
 	if _lighting_output.is_valid():
 		rd.free_rid(_lighting_output)
 		_lighting_output = RID()
+	if _pipeline.is_valid():
+		rd.free_rid(_pipeline)
+		_pipeline = RID()
 	if _shader.is_valid():
 		rd.free_rid(_shader)
 		_shader = RID()
-	_pipeline = RID()
 
 func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	var rb := render_data.get_render_scene_buffers() as RenderSceneBuffersRD

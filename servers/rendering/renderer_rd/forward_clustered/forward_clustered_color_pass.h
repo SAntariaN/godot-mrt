@@ -39,38 +39,13 @@ namespace RendererSceneRenderImplementation {
 // Shared layout of the Forward+ color pass attachments. The order must match
 // the fragment output locations and the framebuffer format helper.
 struct ForwardClusteredColorPassLayout {
-	enum Attachment {
-		ATTACHMENT_COLOR = 0,
-		ATTACHMENT_SPECULAR,
-		ATTACHMENT_VELOCITY,
-		ATTACHMENT_RENDER_OBJECT_ID,
-		ATTACHMENT_ALBEDO,
-		ATTACHMENT_LIGHTING,
-		ATTACHMENT_MAX
-	};
-
 	static constexpr uint32_t get_attachment_count(bool p_render_object_id, bool p_albedo_lighting) {
 		return p_albedo_lighting ? (p_render_object_id ? 6 : 5)
 								 : (p_render_object_id ? 4 : 3);
 	}
 
-	static constexpr uint32_t get_attachment_index(Attachment p_attachment, bool p_render_object_id, bool p_albedo_lighting) {
-		switch (p_attachment) {
-			case ATTACHMENT_COLOR:
-				return 0;
-			case ATTACHMENT_SPECULAR:
-				return 1;
-			case ATTACHMENT_VELOCITY:
-				return 2;
-			case ATTACHMENT_RENDER_OBJECT_ID:
-				return p_render_object_id ? 3 : UINT32_MAX;
-			case ATTACHMENT_ALBEDO:
-				return p_albedo_lighting ? (p_render_object_id ? 4 : 3) : UINT32_MAX;
-			case ATTACHMENT_LIGHTING:
-				return p_albedo_lighting ? (p_render_object_id ? 5 : 4) : UINT32_MAX;
-			default:
-				return UINT32_MAX;
-		}
+	static constexpr bool is_attachment_count_supported(uint32_t p_max_color_attachments, bool p_render_object_id, bool p_albedo_lighting) {
+		return p_max_color_attachments >= get_attachment_count(p_render_object_id, p_albedo_lighting);
 	}
 
 	static RD::DataFormat get_albedo_lighting_format();

@@ -130,9 +130,10 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #endif
 		inout hvec3 diffuse_light, inout hvec3 specular_light
 #ifdef USE_ALBEDO_LIGHTING_MRT
-		, inout WhiteLightState white_state
+		,
+		inout WhiteLightState white_state
 #endif
-		) {
+) {
 #if defined(LIGHT_CODE_USED)
 	// Light is written by the user shader.
 	mat4 inv_view_matrix = transpose(mat4(scene_data_block.data.inv_view_matrix[0],
@@ -531,9 +532,10 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 		inout hvec3 diffuse_light, inout hvec3 specular_light
 #ifdef USE_ALBEDO_LIGHTING_MRT
-		, inout WhiteLightState white_state
+		,
+		inout WhiteLightState white_state
 #endif
-		) {
+) {
 
 	// Omni light attenuation.
 	vec3 light_rel_vec = omni_lights.data[idx].position - vertex;
@@ -803,9 +805,10 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			diffuse_light,
 			specular_light
 #ifdef USE_ALBEDO_LIGHTING_MRT
-			, white_state
+			,
+			white_state
 #endif
-			);
+	);
 }
 
 vec2 normal_to_panorama(vec3 n) {
@@ -841,9 +844,10 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		inout hvec3 diffuse_light,
 		inout hvec3 specular_light
 #ifdef USE_ALBEDO_LIGHTING_MRT
-		, inout WhiteLightState white_state
+		,
+		inout WhiteLightState white_state
 #endif
-		) {
+) {
 
 	// Spot light attenuation.
 	vec3 light_rel_vec = spot_lights.data[idx].position - vertex;
@@ -1013,9 +1017,10 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 			diffuse_light, specular_light
 #ifdef USE_ALBEDO_LIGHTING_MRT
-			, white_state
+			,
+			white_state
 #endif
-			);
+	);
 }
 
 // implementation of area lights with Linearly Transformed Cosines (LTC): https://eheitzresearch.wordpress.com/415-2/
@@ -1039,9 +1044,10 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 		inout hvec3 diffuse_light, inout hvec3 specular_light
 #ifdef USE_ALBEDO_LIGHTING_MRT
-		, inout WhiteLightState white_state
+		,
+		inout WhiteLightState white_state
 #endif
-		) {
+) {
 	half EPSILON = half(1e-7);
 	hvec3 area_width = hvec3(area_lights.data[idx].area_width);
 	hvec3 area_height = hvec3(area_lights.data[idx].area_height);

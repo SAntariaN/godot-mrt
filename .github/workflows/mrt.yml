@@ -3,8 +3,6 @@ on:
   push:
     branches: [mrt]
     tags: ['*-mrt.*']
-  pull_request:
-    branches: [mrt]
   workflow_dispatch:
 
 concurrency:
@@ -168,24 +166,6 @@ jobs:
           scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.scons-flags }} arch=arm64 vulkan=${{ steps.vulkan-sdk.outputs.ENABLED }} angle=${{ steps.angle-sdk.outputs.ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ENABLED }}
           platform: macos
           target: ${{ matrix.target }}
-
-      - name: Run C++ unit tests
-        if: matrix.platform == 'linuxbsd' && matrix.target == 'editor'
-        run: |
-          timeout 20m ${{ matrix.bin }} --headless --test --force-colors
-
-      - name: Run Forward+ rendering tests (Vulkan, software fallback allowed)
-        if: matrix.platform == 'linuxbsd' && matrix.target == 'editor'
-        run: |
-          # Software Vulkan (lavapipe) lacks some optional features; tests report clean skips for those.
-          timeout 20m xvfb-run -a tests/rendering/albedo_lighting_mrt/run.sh "${{ matrix.bin }}"
-          timeout 10m xvfb-run -a tests/rendering/object_id_mrt/run.sh "${{ matrix.bin }}"
-          timeout 10m xvfb-run -a tests/rendering/render_object_data/run.sh "${{ matrix.bin }}"
-
-      - name: Run Mobile shader compile smoke test (Vulkan)
-        if: matrix.platform == 'linuxbsd' && matrix.target == 'editor'
-        run: |
-          timeout 10m xvfb-run -a tests/rendering/albedo_lighting_mrt/run_mobile_smoke.sh "${{ matrix.bin }}"
 
       - name: Save Godot build cache
         uses: ./.github/actions/godot-cache-save

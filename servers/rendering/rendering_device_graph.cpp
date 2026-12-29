@@ -1069,8 +1069,8 @@ void RenderingDeviceGraph::_run_draw_list_command(RDD::CommandBufferID p_command
 }
 
 void RenderingDeviceGraph::_add_draw_list_begin(FramebufferCache *p_framebuffer_cache, RDD::RenderPassID p_render_pass, RDD::FramebufferID p_framebuffer, Rect2i p_region, VectorView<AttachmentOperation> p_attachment_operations, VectorView<RDD::RenderPassClearValue> p_attachment_clear_values, BitField<RDD::PipelineStageBits> p_stages, uint32_t p_breadcrumb, bool p_split_cmd_buffer) {
-	DEV_ASSERT(p_attachment_operations.size() == p_attachment_clear_values.size());
-
+	// Operations are indexed by format attachment slot; clear values contain only active attachments.
+	DEV_ASSERT(p_attachment_clear_values.size() <= p_attachment_operations.size());
 	draw_instruction_list.clear();
 	draw_instruction_list.index++;
 	draw_instruction_list.framebuffer_cache = p_framebuffer_cache;
@@ -1083,6 +1083,8 @@ void RenderingDeviceGraph::_add_draw_list_begin(FramebufferCache *p_framebuffer_
 
 	for (uint32_t i = 0; i < p_attachment_operations.size(); i++) {
 		draw_instruction_list.attachment_operations[i] = p_attachment_operations[i];
+	}
+	for (uint32_t i = 0; i < p_attachment_clear_values.size(); i++) {
 		draw_instruction_list.attachment_clear_values[i] = p_attachment_clear_values[i];
 	}
 
@@ -2404,7 +2406,8 @@ void RenderingDeviceGraph::add_draw_list_end() {
 	for (uint32_t i = 0; i < command->trackers_count; i++) {
 		ResourceTracker *resource_tracker = framebuffer_cache->trackers[i];
 		if (resource_tracker != nullptr) {
-			if (i < command->clear_values_count && i < attachment_op_count && draw_instruction_list.attachment_operations[i] == ATTACHMENT_OPERATION_CLEAR) {
+			// Load ops are stored per format attachment slot like the operations, not per clear value.
+			if (i < attachment_op_count && draw_instruction_list.attachment_operations[i] == ATTACHMENT_OPERATION_CLEAR) {
 				load_ops[i] = RDD::ATTACHMENT_LOAD_OP_CLEAR;
 			} else if (i < attachment_op_count && draw_instruction_list.attachment_operations[i] == ATTACHMENT_OPERATION_IGNORE) {
 				load_ops[i] = RDD::ATTACHMENT_LOAD_OP_DONT_CARE;

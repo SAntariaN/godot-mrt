@@ -65,6 +65,8 @@
 #define RB_TEX_BACK_COLOR SNAME("back_color")
 #define RB_TEX_BACK_DEPTH SNAME("back_depth")
 #define RB_TEX_RENDER_OBJECT_ID SNAME("render_object_id")
+#define RB_TEX_ALBEDO SNAME("albedo")
+#define RB_TEX_LIGHTING SNAME("lighting")
 
 class RenderSceneBuffersRD : public RenderSceneBuffers {
 	GDCLASS(RenderSceneBuffersRD, RenderSceneBuffers);
@@ -336,6 +338,13 @@ public:
 	bool has_render_object_id_texture() const;
 	RID get_render_object_id_texture() const;
 	RID get_render_object_id_layer(uint32_t p_layer);
+
+	bool has_albedo_texture() const;
+	RID get_albedo_texture() const;
+	RID get_albedo_layer(uint32_t p_layer);
+	bool has_lighting_texture() const;
+	RID get_lighting_texture() const;
+	RID get_lighting_layer(uint32_t p_layer);
 
 	void _set_render_object_data_state(RID p_buffer, uint32_t p_record_count, bool p_requested);
 	bool has_render_object_data_buffer() const;

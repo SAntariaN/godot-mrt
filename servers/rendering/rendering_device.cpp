@@ -5717,7 +5717,8 @@ RenderingDevice::DrawListID RenderingDevice::draw_list_begin(RID p_framebuffer, 
 	thread_local LocalVector<RDG::ResourceUsage> resource_usages;
 	BitField<RDD::PipelineStageBits> stages = {};
 	operations.resize(framebuffer->texture_ids.size());
-	clear_values.resize(framebuffer->texture_ids.size());
+	// Clear values are consumed in render-pass attachment order, which omits unused slots; operations stay format-indexed.
+	clear_values.clear();
 	resource_trackers.clear();
 	resource_usages.clear();
 	stages.clear();
@@ -5728,7 +5729,6 @@ RenderingDevice::DrawListID RenderingDevice::draw_list_begin(RID p_framebuffer, 
 		Texture *texture = texture_owner.get_or_null(texture_rid);
 		if (texture == nullptr) {
 			operations[i] = RDG::ATTACHMENT_OPERATION_DEFAULT;
-			clear_values[i] = RDD::RenderPassClearValue();
 			continue;
 		}
 
@@ -5773,8 +5773,11 @@ RenderingDevice::DrawListID RenderingDevice::draw_list_begin(RID p_framebuffer, 
 		}
 
 		operations[i] = operation;
-		clear_values[i] = clear_value;
+		// Unused attachments have no texture and are skipped here, matching framebuffer_cache->textures.
+		clear_values.push_back(clear_value);
 	}
+
+	DEV_ASSERT(clear_values.size() == framebuffer->framebuffer_cache->textures.size());
 
 	draw_graph.add_draw_list_begin(framebuffer->framebuffer_cache, Rect2i(viewport_offset, viewport_size), operations, clear_values, stages, p_breadcrumb);
 	draw_graph.add_draw_list_usages(resource_trackers, resource_usages);
@@ -10039,6 +10042,7 @@ void RenderingDevice::_bind_methods() {
 	BIND_ENUM_CONSTANT(PIPELINE_SPECIALIZATION_CONSTANT_TYPE_INT);
 	BIND_ENUM_CONSTANT(PIPELINE_SPECIALIZATION_CONSTANT_TYPE_FLOAT);
 
+	BIND_ENUM_CONSTANT(SUPPORTS_MULTIVIEW);
 	BIND_ENUM_CONSTANT(SUPPORTS_METALFX_SPATIAL);
 	BIND_ENUM_CONSTANT(SUPPORTS_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(SUPPORTS_BUFFER_DEVICE_ADDRESS);

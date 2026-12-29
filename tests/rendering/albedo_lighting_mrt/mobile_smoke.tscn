@@ -1,0 +1,6 @@
+[gd_scene format=4 uid="uid://c8mrtalbedomobile"]
+
+[ext_resource type="Script" path="res://mobile_smoke.gd" id="1"]
+
+[node name="MobileSmoke" type="Node"]
+script = ExtResource("1")

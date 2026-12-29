@@ -56,6 +56,19 @@
 				Create a new texture view for an existing texture and cache this under the given [param view_name]. Will return the existing texture view if it already exists. Will error if the source texture doesn't exist.
 			</description>
 		</method>
+		<method name="get_albedo_layer">
+			<return type="RID" />
+			<param index="0" name="layer" type="int" />
+			<description>
+				Returns a borrowed RID for the specified multiview layer of the Forward+ Albedo texture, or an empty RID if Albedo outputs are unavailable for this view. [param layer] must be in the range [code]0[/code] to [method get_view_count][code] - 1[/code]; an invalid layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
+			</description>
+		</method>
+		<method name="get_albedo_texture" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the borrowed [code]RGBA16F[/code] Albedo texture requested by [member CompositorEffect.needs_albedo_lighting] for the current view, or an empty RID if outputs are unavailable. With multiview this is a texture array containing all layers. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]albedo[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
+			</description>
+		</method>
 		<method name="get_color_layer">
 			<return type="RID" />
 			<param index="0" name="layer" type="int" />
@@ -100,6 +113,19 @@
 			<return type="Vector2i" />
 			<description>
 				Returns the internal size of the render buffer (size before upscaling) with which textures are created by default.
+			</description>
+		</method>
+		<method name="get_lighting_layer">
+			<return type="RID" />
+			<param index="0" name="layer" type="int" />
+			<description>
+				Returns a borrowed RID for the specified multiview layer of the Forward+ Lighting texture, or an empty RID if Lighting outputs are unavailable for this view. [param layer] must be in the range [code]0[/code] to [method get_view_count][code] - 1[/code]; an invalid layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
+			</description>
+		</method>
+		<method name="get_lighting_texture" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the borrowed [code]RGBA16F[/code] Lighting texture requested by [member CompositorEffect.needs_albedo_lighting] for the current view, or an empty RID if outputs are unavailable. With multiview this is a texture array containing all layers. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]lighting[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
 			</description>
 		</method>
 		<method name="get_msaa_3d" qualifiers="const">
@@ -264,6 +290,18 @@
 			<return type="int" />
 			<description>
 				Returns the view count for the associated viewport.
+			</description>
+		</method>
+		<method name="has_albedo_texture" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_albedo_lighting]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or if capability/format checks refused the request. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
+			</description>
+		</method>
+		<method name="has_lighting_texture" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_albedo_lighting]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or if capability/format checks refused the request. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
 			</description>
 		</method>
 		<method name="has_render_object_data_buffer" qualifiers="const">

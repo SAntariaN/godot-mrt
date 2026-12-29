@@ -73,6 +73,10 @@ void CompositorEffect::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_needs_render_object_data"), &CompositorEffect::get_needs_render_object_data);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_render_object_data"), "set_needs_render_object_data", "get_needs_render_object_data");
 
+	ClassDB::bind_method(D_METHOD("set_needs_albedo_lighting", "enable"), &CompositorEffect::set_needs_albedo_lighting);
+	ClassDB::bind_method(D_METHOD("get_needs_albedo_lighting"), &CompositorEffect::get_needs_albedo_lighting);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_albedo_lighting"), "set_needs_albedo_lighting", "get_needs_albedo_lighting");
+
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_PRE_OPAQUE)
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_OPAQUE)
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_SKY)
@@ -220,6 +224,19 @@ void CompositorEffect::set_needs_render_object_data(bool p_enabled) {
 
 bool CompositorEffect::get_needs_render_object_data() const {
 	return needs_render_object_data;
+}
+
+void CompositorEffect::set_needs_albedo_lighting(bool p_enabled) {
+	needs_albedo_lighting = p_enabled;
+	if (rid.is_valid()) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		ERR_FAIL_NULL(rs);
+		rs->compositor_effect_set_flag(rid, RSE::CompositorEffectFlags::COMPOSITOR_EFFECT_FLAG_NEEDS_ALBEDO_LIGHTING, needs_albedo_lighting);
+	}
+}
+
+bool CompositorEffect::get_needs_albedo_lighting() const {
+	return needs_albedo_lighting;
 }
 
 CompositorEffect::CompositorEffect() {

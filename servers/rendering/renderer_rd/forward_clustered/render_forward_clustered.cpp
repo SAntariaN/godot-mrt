@@ -238,32 +238,27 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 
 	RID depth = use_msaa ? render_buffers->get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA) : render_buffers->get_depth_texture();
 
-	RID vrs_texture;
-	if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
-		vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
-	}
-
-	RID fb;
 	if (surface_buffers_enabled) {
 		ensure_surface_buffers();
 		RID render_object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
 		RID albedo = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
 		RID lighting = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
-		if (vrs_texture.is_valid()) {
-			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, lighting, depth, vrs_texture);
+		if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
+			RID vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
+			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, lighting, depth, vrs_texture);
 		} else {
-			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, lighting, depth);
-		}
-	} else {
-		if (vrs_texture.is_valid()) {
-			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth, vrs_texture);
-		} else {
-			fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth);
+			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, lighting, depth);
 		}
 	}
 
-	return fb;
+	if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
+		RID vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
+		return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth, vrs_texture);
+	} else {
+		return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth);
+	}
 }
+
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_depth_fb(DepthFrameBufferType p_type) {
 	ERR_FAIL_NULL_V(render_buffers, RID());
 	bool use_msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
@@ -2157,8 +2152,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		rb_data->set_surface_buffers_enabled(surface_buffers);
 	}
 	if (surface_buffers) {
-		global_pipeline_data_required.use_surface_buffers = true;
 		scene_shader.enable_surface_buffers_shader_group();
+		global_pipeline_data_required.use_surface_buffers = true;
 	}
 
 	if (is_reflection_probe) {
@@ -5134,7 +5129,7 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 
 					// Generate all the possible variants used during the advanced color passes.
-					uint32_t object_color_pass_flags = pipeline_key.color_pass_flags;
+					uint32_t surface_color_pass_flags = pipeline_key.color_pass_flags;
 					for (uint32_t separate_specular = 0; separate_specular < separate_specular_iterations; separate_specular++) {
 						for (uint32_t motion_vectors = 0; motion_vectors < motion_vectors_iterations; motion_vectors++) {
 							if (!separate_specular && !motion_vectors) {
@@ -5142,7 +5137,7 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 								continue;
 							}
 
-							pipeline_key.color_pass_flags = object_color_pass_flags;
+							pipeline_key.color_pass_flags = surface_color_pass_flags;
 
 							if (separate_specular) {
 								pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR;

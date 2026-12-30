@@ -685,7 +685,6 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			"\n#define USE_SURFACE_BUFFERS_MRT\n", // SHADER_COLOR_PASS_FLAG_SURFACE_BUFFERS
 		};
 
-		const int color_pass_variant_base = shader_versions.size();
 		for (int i = 0; i < SHADER_COLOR_PASS_FLAG_COUNT; i++) {
 			String version = "";
 			for (int j = 0; (1 << j) < SHADER_COLOR_PASS_FLAG_COUNT; j += 1) {
@@ -698,7 +697,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			const bool multiview_group = i & SHADER_COLOR_PASS_FLAG_MULTIVIEW;
 			const bool surface_buffers_group = i & SHADER_COLOR_PASS_FLAG_SURFACE_BUFFERS;
 			ShaderGroup group = SHADER_GROUP_BASE;
-			if (surface_buffers_group) {
+			if (surface_buffers_group && multiview_group) {
+				group = SHADER_GROUP_SURFACE_MULTIVIEW_UNSUPPORTED;
+			} else if (surface_buffers_group) {
 				group = advanced_group ? SHADER_GROUP_SURFACE_ADVANCED : SHADER_GROUP_SURFACE_BASE;
 			} else if (advanced_group && multiview_group) {
 				group = SHADER_GROUP_ADVANCED_MULTIVIEW;
@@ -714,12 +715,6 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		Vector<uint64_t> dynamic_buffers;
 		dynamic_buffers.push_back(ShaderRD::DynamicBuffer::encode(RenderForwardClustered::RENDER_PASS_UNIFORM_SET, 2));
 		shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
-
-		for (int i = 0; i < SHADER_COLOR_PASS_FLAG_COUNT; i++) {
-			if ((i & SHADER_COLOR_PASS_FLAG_SURFACE_BUFFERS) && (i & SHADER_COLOR_PASS_FLAG_MULTIVIEW)) {
-				shader.set_variant_enabled(color_pass_variant_base + i, false);
-			}
-		}
 
 		if (RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			shader.enable_group(SHADER_GROUP_MULTIVIEW);

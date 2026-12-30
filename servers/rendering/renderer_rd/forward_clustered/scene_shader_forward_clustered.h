@@ -50,6 +50,7 @@ public:
 		SHADER_GROUP_ADVANCED_MULTIVIEW,
 		SHADER_GROUP_SURFACE_BASE,
 		SHADER_GROUP_SURFACE_ADVANCED,
+		SHADER_GROUP_SURFACE_MULTIVIEW_UNSUPPORTED, // Never enabled, so its variants are never compiled.
 	};
 
 	// Not an enum because these values are constants that are processed as numbers

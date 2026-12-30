@@ -54,9 +54,6 @@
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
-#define RB_TEX_RENDER_OBJECT_ID_MSAA SNAME("render_object_id_msaa")
-#define RB_TEX_ALBEDO_MSAA SNAME("albedo_msaa")
-#define RB_TEX_LIGHTING_MSAA SNAME("lighting_msaa")
 
 namespace RendererSceneRenderImplementation {
 
@@ -105,11 +102,9 @@ public:
 
 	public:
 		ClusterBuilderRD *cluster_builder = nullptr;
-		bool render_object_id_enabled = false;
-		bool albedo_lighting_enabled = false;
-		void set_render_object_id_enabled(bool p_enabled);
-		void set_albedo_lighting_enabled(bool p_enabled);
-		bool ensure_albedo_lighting();
+		bool surface_buffers_enabled = false;
+		void set_surface_buffers_enabled(bool p_enabled);
+		void ensure_surface_buffers();
 
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -151,14 +146,9 @@ public:
 		RID get_voxelgi(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI, p_layer, 0); }
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
-		void ensure_render_object_id();
 		RID get_render_object_id(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, p_layer, 0); }
-		RID get_render_object_id_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID_MSAA, p_layer, 0); }
-
 		RID get_albedo(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, p_layer, 0); }
-		RID get_albedo_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO_MSAA, p_layer, 0); }
 		RID get_lighting(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, p_layer, 0); }
-		RID get_lighting_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING_MSAA, p_layer, 0); }
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
@@ -172,10 +162,7 @@ public:
 		RID get_color_pass_fb(uint32_t p_color_pass_flags);
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
-		RID get_render_object_id_only_fb();
-		RID get_render_object_id_msaa_only_fb();
-		RID get_albedo_lighting_only_fb();
-		RID get_albedo_lighting_msaa_only_fb();
+		RID get_surface_buffers_only_fb();
 		RID get_velocity_only_fb();
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
@@ -188,14 +175,12 @@ public:
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_render_object_id_format();
-		static uint32_t get_render_object_id_usage_bits(bool p_msaa, bool p_storage);
+		static uint32_t get_render_object_id_usage_bits(bool p_storage);
+		static RD::DataFormat get_albedo_lighting_format();
+		static uint32_t get_albedo_lighting_usage_bits(bool p_storage);
 	};
 
 private:
-	uint64_t max_framebuffer_color_attachments = 0;
-
-	bool _can_enable_albedo_lighting(bool p_render_object_id, const Ref<RenderSceneBuffersRD> &p_render_buffers);
-
 	virtual void setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
 	RID render_base_uniform_set;
@@ -271,8 +256,7 @@ private:
 		bool reverse_cull = false;
 		PassMode pass_mode = PASS_MODE_COLOR;
 		uint32_t color_pass_flags = 0;
-		bool render_object_id = false;
-		bool albedo_lighting = false;
+		bool surface_buffers = false;
 		bool no_gi = false;
 		uint32_t view_count = 1;
 		RID render_pass_uniform_set;
@@ -725,8 +709,7 @@ private:
 				uint32_t use_32_bit_shadows : 1;
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
-				uint32_t use_render_object_id : 1;
-				uint32_t use_albedo_lighting : 1;
+				uint32_t use_surface_buffers : 1;
 			};
 		};
 	};

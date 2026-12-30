@@ -59,9 +59,7 @@ private:
 	bool needs_motion_vectors = false;
 	bool needs_normal_roughness = false;
 	bool needs_separate_specular = false;
-	bool needs_render_object_id = false;
-	bool needs_render_object_data = false;
-	bool needs_albedo_lighting = false;
+	bool needs_surface_buffers = false;
 
 protected:
 	static void _bind_methods();
@@ -95,14 +93,8 @@ public:
 	void set_needs_separate_specular(bool p_enabled);
 	bool get_needs_separate_specular() const;
 
-	void set_needs_render_object_id(bool p_enabled);
-	bool get_needs_render_object_id() const;
-
-	void set_needs_render_object_data(bool p_enabled);
-	bool get_needs_render_object_data() const;
-
-	void set_needs_albedo_lighting(bool p_enabled);
-	bool get_needs_albedo_lighting() const;
+	void set_needs_surface_buffers(bool p_enabled);
+	bool get_needs_surface_buffers() const;
 
 	CompositorEffect();
 	~CompositorEffect();

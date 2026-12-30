@@ -60,13 +60,13 @@
 			<return type="RID" />
 			<param index="0" name="layer" type="int" />
 			<description>
-				Returns a borrowed RID for the specified multiview layer of the Forward+ Albedo texture, or an empty RID if Albedo outputs are unavailable for this view. [param layer] must be in the range [code]0[/code] to [method get_view_count][code] - 1[/code]; an invalid layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
+				Returns a borrowed RID for the Forward+ Albedo texture at the specified layer, or an empty RID if Albedo outputs are unavailable for this view. Surface buffers are single-view, so only layer [code]0[/code] is valid; any other layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
 			</description>
 		</method>
 		<method name="get_albedo_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the borrowed [code]RGBA16F[/code] Albedo texture requested by [member CompositorEffect.needs_albedo_lighting] for the current view, or an empty RID if outputs are unavailable. With multiview this is a texture array containing all layers. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]albedo[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
+				Returns the borrowed [code]RGBA16F[/code] Albedo texture requested by [member CompositorEffect.needs_surface_buffers] for the current view, or an empty RID if outputs are unavailable (unrequested, reflection probes, unsupported renderer, or a refused MSAA/multiview request). The texture is single-sample with no mipmaps. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]albedo[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
 			</description>
 		</method>
 		<method name="get_color_layer">
@@ -119,13 +119,13 @@
 			<return type="RID" />
 			<param index="0" name="layer" type="int" />
 			<description>
-				Returns a borrowed RID for the specified multiview layer of the Forward+ Lighting texture, or an empty RID if Lighting outputs are unavailable for this view. [param layer] must be in the range [code]0[/code] to [method get_view_count][code] - 1[/code]; an invalid layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
+				Returns a borrowed RID for the Forward+ Lighting texture at the specified layer, or an empty RID if Lighting outputs are unavailable for this view. Surface buffers are single-view, so only layer [code]0[/code] is valid; any other layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
 			</description>
 		</method>
 		<method name="get_lighting_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the borrowed [code]RGBA16F[/code] Lighting texture requested by [member CompositorEffect.needs_albedo_lighting] for the current view, or an empty RID if outputs are unavailable. With multiview this is a texture array containing all layers. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]lighting[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
+				Returns the borrowed [code]RGBA16F[/code] Lighting texture requested by [member CompositorEffect.needs_surface_buffers] for the current view, or an empty RID if outputs are unavailable (unrequested, reflection probes, unsupported renderer, or a refused MSAA/multiview request). The texture is single-sample with no mipmaps. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]lighting[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
 			</description>
 		</method>
 		<method name="get_msaa_3d" qualifiers="const">
@@ -140,7 +140,7 @@
 				Returns the borrowed, renderer-owned storage buffer RID holding render object data [code]uvec4[/code] records for the current viewport, or an empty RID if [method has_render_object_data_buffer] is [code]false[/code]. Each record is 16 bytes keyed directly by the render object ID from the ID texture; record [code]0[/code] is always zero. The RID is valid only during compositor callbacks for the current frame, must not be freed by the caller, and must not be cached across frames because it changes when the buffer's capacity grows.
 				When the buffer RID changes after growth, old uniform sets built with the old RID become immediately invalid ([method RenderingDevice.uniform_set_is_valid] returns [code]false[/code]). Effects using [UniformSetCacheRD] should build their storage-buffer [RDUniform] from this method every frame and call [method UniformSetCacheRD.get_cache]; no manual RID tracking is needed. Effects creating uniform sets manually with [method RenderingDevice.uniform_set_create] must rebuild when this RID changes or the old set is invalid, and must never call [method RenderingDevice.free_rid] on an invalidated old set. Always guard cleanup frees of manual uniform sets with [method RenderingDevice.uniform_set_is_valid].
 				Readback with [method RenderingDevice.buffer_get_data] is render-thread-only. Call it inside a compositor callback or through [method RenderingServer.call_on_render_thread]; calling it from the main thread returns an empty array.
-				This feature is Forward+ only. Reflection probes and views without an enabled effect requesting [member CompositorEffect.needs_render_object_data] report no data buffer.
+				This feature is Forward+ only. Reflection probes and views without an enabled effect requesting [member CompositorEffect.needs_surface_buffers] report no data buffer, as do MSAA and multiview views whose surface buffer request was refused.
 
 				Storage-buffer compute shader usage example:
 				[codeblock]
@@ -169,13 +169,13 @@
 			<return type="RID" />
 			<param index="0" name="layer" type="int" />
 			<description>
-				Returns the specified layer from the render object ID texture. Returns an empty RID if no compositor effect requested the render object ID buffer.
+				Returns the specified layer from the render object ID texture. Surface buffers are single-view, so only layer [code]0[/code] is valid; any other layer logs an error and returns an empty RID. Returns an empty RID if no compositor effect requested surface buffers.
 			</description>
 		</method>
 		<method name="get_render_object_id_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the [code]R32_UINT[/code] render object ID texture. If multiview is used, this is a texture array with all views. Returns an empty RID if no compositor effect requested the render object ID buffer. See [member CompositorEffect.needs_render_object_id].
+				Returns the [code]R32_UINT[/code] render object ID texture. Returns an empty RID if no compositor effect requested surface buffers or if the request was refused for MSAA/multiview. See [member CompositorEffect.needs_surface_buffers].
 			</description>
 		</method>
 		<method name="get_render_target" qualifiers="const">
@@ -295,25 +295,25 @@
 		<method name="has_albedo_texture" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_albedo_lighting]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or if capability/format checks refused the request. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
+				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_surface_buffers]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or when the request was refused for MSAA/multiview. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
 			</description>
 		</method>
 		<method name="has_lighting_texture" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_albedo_lighting]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or if capability/format checks refused the request. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
+				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_surface_buffers]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or when the request was refused for MSAA/multiview. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
 			</description>
 		</method>
 		<method name="has_render_object_data_buffer" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] only when an enabled effect in this viewport requested render object data and the renderer exposed a valid data buffer for the current frame. Returns [code]false[/code] when unrequested, for reflection probes, when the renderer does not support the data buffer, and when the latest allocation or upload failed. The data buffer is retained by the renderer as idle GPU memory after its first allocation even while no viewport requests it, so this accessor is the per-view availability signal.
+				Returns [code]true[/code] only when an enabled effect in this viewport requested [member CompositorEffect.needs_surface_buffers] and the renderer exposed a valid data buffer for the current frame. Returns [code]false[/code] when unrequested, for reflection probes, when the renderer does not support the data buffer, and when the latest allocation or upload failed. The data buffer is retained by the renderer as idle GPU memory after its first allocation even while no viewport requests it, so this accessor is the per-view availability signal.
 			</description>
 		</method>
 		<method name="has_render_object_id_texture" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if a compositor effect requested the render object ID buffer for this viewport.
+				Returns [code]true[/code] if an enabled compositor effect requested [member CompositorEffect.needs_surface_buffers] for this viewport and the request was not refused.
 			</description>
 		</method>
 		<method name="has_texture" qualifiers="const">

@@ -228,6 +228,7 @@ func _make_effect(options: Dictionary = {}) -> CompositorEffect:
 	effect.effect_callback_type = CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
 	effect.needs_surface_buffers = options.get("needs_surface_buffers", false)
 	effect.needs_separate_specular = options.get("needs_separate_specular", false)
+	effect.needs_motion_vectors = options.get("needs_motion_vectors", false)
 	return effect
 
 
@@ -554,28 +555,99 @@ func _test_msaa_refused_without_breaking_color() -> void:
 	await _destroy_view(view)
 
 
+func _surface_order_from_args() -> String:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--surface-order="):
+			return arg.trim_prefix("--surface-order=")
+	return ""
+
+
+func _test_surface_advanced_order(order: String) -> void:
+	_check(order == "advanced-first" or order == "surface-first", "unknown surface order: " + order)
+	var configs := [
+		{ "name": "separate specular", "separate": true, "motion": false },
+		{ "name": "motion vectors", "separate": false, "motion": true },
+		{ "name": "separate specular and motion vectors", "separate": true, "motion": true },
+	]
+	var entries: Array[Dictionary] = []
+	for config in configs:
+		var view := _create_view()
+		var options := {}
+		if order == "advanced-first":
+			options["needs_surface_buffers"] = false
+			options["needs_separate_specular"] = config.separate
+			options["needs_motion_vectors"] = config.motion
+		else:
+			options["needs_surface_buffers"] = true
+			options["needs_separate_specular"] = false
+			options["needs_motion_vectors"] = false
+		var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, options)
+		_add_quad(view, _make_material(SHADER_BASE, { "albedo": Vector3(0.45, 0.55, 0.65) }))
+		_add_directional_light(view)
+		entries.append({ "view": view, "effect": effect, "config": config })
+	await _wait_frames(5)
+
+	if order == "advanced-first":
+		for entry in entries:
+			entry.effect.needs_surface_buffers = true
+		await _wait_frames(5)
+	elif order == "surface-first":
+		for entry in entries:
+			entry.effect.needs_separate_specular = entry.config.separate
+			entry.effect.needs_motion_vectors = entry.config.motion
+		await _wait_frames(5)
+
+	for entry in entries:
+		var result := await _read_effect(entry.effect)
+		var center := _center(entry.view)
+		var label: String = entry.config.name + " (" + order + ")"
+		_check(result.has_albedo and result.has_lighting and result.has_id, label + ": surface buffers must be available")
+		if not result.has_albedo or not result.has_lighting or not result.has_id:
+			continue
+		var pair := _pixel_pair(result, center.x, center.y)
+		_check(result.layer_valid, label + ": layer accessors must be valid")
+		_check(_pixel_id(result.id, center.x, center.y) != 0, label + ": center ID must be valid")
+		_check(_close(pair[0].a, 1.0) and _close(pair[1].a, 1.0), label + ": split alpha contract at center")
+		_check(_close_color(pair[0], Color(0.45, 0.55, 0.65, 1.0), 4e-2), label + ": center albedo must match material")
+		_check(pair[1].r + pair[1].g + pair[1].b > 0.05, label + ": center lighting must be nonzero")
+
+	for entry in entries:
+		await _destroy_view(entry.view)
+
+
 func _run() -> void:
-	await _test_clearing_and_lifecycle()
-	await _test_material_paths()
-	await _test_transparent_writes_id_not_albedo()
-	await _test_fog_and_premul_separation()
-	await _test_msaa_refused_without_breaking_color()
+	var surface_order := _surface_order_from_args()
+	if not surface_order.is_empty():
+		await _test_surface_advanced_order(surface_order)
+	else:
+		await _test_clearing_and_lifecycle()
+		await _test_material_paths()
+		await _test_transparent_writes_id_not_albedo()
+		await _test_fog_and_premul_separation()
+		await _test_msaa_refused_without_breaking_color()
 	for view in views.duplicate():
 		await _destroy_view(view)
 	await _wait_frames(2)
 
 	var errors: Array[String] = _error_logger.get_errors()
-	var expected_errors := 0
-	for error in errors:
-		if error.contains("surface buffers are not supported with MSAA"):
-			expected_errors += 1
-		else:
+	if surface_order.is_empty():
+		var expected_errors := 0
+		for error in errors:
+			if error.contains("surface buffers are not supported with MSAA"):
+				expected_errors += 1
+			else:
+				_check(false, "unexpected engine error: " + error)
+		_check(expected_errors == 1, "MSAA refusal must emit exactly one ERR_PRINT_ONCE message, got " + str(expected_errors))
+	else:
+		for error in errors:
 			_check(false, "unexpected engine error: " + error)
-	_check(expected_errors == 1, "MSAA refusal must emit exactly one ERR_PRINT_ONCE message, got " + str(expected_errors))
 
 	if failures != 0:
 		printerr("Albedo/Lighting MRT test failed with ", failures, " failure(s).")
 		get_tree().quit(1)
-	else:
+	elif surface_order.is_empty():
 		print("Albedo/Lighting MRT test passed.")
+		get_tree().quit(0)
+	else:
+		print("Surface advanced order test (" + surface_order + ") passed.")
 		get_tree().quit(0)

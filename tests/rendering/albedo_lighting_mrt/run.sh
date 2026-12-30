@@ -19,6 +19,14 @@ trap 'rm -f "$LOG_FILE" "$FILTERED_LOG"' EXIT
 set +e
 "$GODOT" --path "$SCRIPT_DIR" --rendering-driver vulkan --rendering-method forward_plus --fixed-fps 60 "$@" res://test.tscn 2>&1 | tee "$LOG_FILE"
 status=${PIPESTATUS[0]}
+if [ "$status" -eq 0 ]; then
+	"$GODOT" --path "$SCRIPT_DIR" --rendering-driver vulkan --rendering-method forward_plus --fixed-fps 60 "$@" res://test.tscn -- --surface-order=advanced-first 2>&1 | tee -a "$LOG_FILE"
+	status=${PIPESTATUS[0]}
+fi
+if [ "$status" -eq 0 ]; then
+	"$GODOT" --path "$SCRIPT_DIR" --rendering-driver vulkan --rendering-method forward_plus --fixed-fps 60 "$@" res://test.tscn -- --surface-order=surface-first 2>&1 | tee -a "$LOG_FILE"
+	status=${PIPESTATUS[0]}
+fi
 set -e
 
 if [ "$status" -ne 0 ]; then

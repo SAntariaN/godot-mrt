@@ -32,11 +32,14 @@
 
 TEST_FORCE_LINK(test_render_object_id)
 
+#include "core/object/class_db.h"
+#include "scene/resources/compositor.h"
 #include "servers/rendering/render_object_id.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_object_data_table.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_object_data_view_state.h"
 #include "servers/rendering/renderer_scene_cull.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/storage/compositor_storage.h"
 
 namespace TestRenderObjectID {
 
@@ -601,6 +604,69 @@ TEST_CASE("[RendererSceneCull] Freeing an instance clears active and pending dat
 	ERR_PRINT_ON;
 
 	rs->free_rid(mesh);
+}
+
+static bool _has_property(const List<PropertyInfo> &p_properties, const String &p_name) {
+	for (const PropertyInfo &info : p_properties) {
+		if (info.name == p_name) {
+			return true;
+		}
+	}
+	return false;
+}
+
+TEST_CASE("[SurfaceBuffers] CompositorEffect flag, property, and accessors") {
+	CHECK(static_cast<uint32_t>(RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_SURFACE_BUFFERS) == 32u);
+
+	RenderingServer *rs = RenderingServer::get_singleton();
+	REQUIRE(rs != nullptr);
+	RendererCompositorStorage *storage = RendererCompositorStorage::get_singleton();
+	REQUIRE(storage != nullptr);
+
+	Ref<CompositorEffect> effect;
+	effect.instantiate();
+	REQUIRE(effect.is_valid());
+
+	CHECK_FALSE(effect->get_needs_surface_buffers());
+	CHECK_FALSE(storage->compositor_effect_get_flag(effect->get_rid(), RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_SURFACE_BUFFERS));
+
+	effect->set_needs_surface_buffers(true);
+	rs->sync();
+	CHECK(effect->get_needs_surface_buffers());
+	CHECK(storage->compositor_effect_get_flag(effect->get_rid(), RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_SURFACE_BUFFERS));
+
+	effect->set_needs_surface_buffers(false);
+	rs->sync();
+	CHECK_FALSE(effect->get_needs_surface_buffers());
+	CHECK_FALSE(storage->compositor_effect_get_flag(effect->get_rid(), RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_SURFACE_BUFFERS));
+
+	List<PropertyInfo> properties;
+	ClassDB::get_property_list("CompositorEffect", &properties);
+	CHECK(_has_property(properties, "needs_surface_buffers"));
+	CHECK_FALSE(_has_property(properties, "needs_render_object_id"));
+	CHECK_FALSE(_has_property(properties, "needs_render_object_data"));
+	CHECK_FALSE(_has_property(properties, "needs_albedo_lighting"));
+	CHECK(ClassDB::get_property_setter("CompositorEffect", "needs_surface_buffers") == StringName("set_needs_surface_buffers"));
+	CHECK(ClassDB::get_property_getter("CompositorEffect", "needs_surface_buffers") == StringName("get_needs_surface_buffers"));
+
+	const char *surface_accessors[] = {
+		"has_render_object_id_texture",
+		"get_render_object_id_texture",
+		"get_render_object_id_layer",
+		"has_albedo_texture",
+		"get_albedo_texture",
+		"get_albedo_layer",
+		"has_lighting_texture",
+		"get_lighting_texture",
+		"get_lighting_layer",
+		"has_render_object_data_buffer",
+		"get_render_object_data_buffer",
+		"get_render_object_data_record_count",
+	};
+	for (const char *method : surface_accessors) {
+		CHECK(ClassDB::has_method("RenderSceneBuffersRD", method, true));
+	}
+	effect.unref();
 }
 
 } // namespace TestRenderObjectID

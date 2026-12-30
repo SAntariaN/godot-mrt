@@ -25,32 +25,25 @@ void main() {
 """
 
 var readback_requested := false
-var auto_capture := false
 var cleanup_requested := false
 
-var callback_count := 0
-var last_callback_type := -1
-var view_count := 0
 var has_albedo := false
 var has_lighting := false
 var has_render_object_id := false
-var render_object_id_texture := RID()
+var layer_accessors_valid := false
 var albedo_texture := RID()
 var lighting_texture := RID()
-var layer_rid_valid: Array[bool] = []
+var render_object_id_texture := RID()
 
 var last_has_albedo := false
 var last_has_lighting := false
+var last_has_id := false
+var last_layer_valid := false
 var last_size := Vector2i.ZERO
-var last_view_count := 0
 var last_msaa := 0
-var toggle_lighting_on_callback := false
-var toggle_callback_type := -1
-var toggle_value := false
-var toggle_count := 0
-var toggle_done := false
 var albedo_layers: Array[PackedByteArray] = []
 var lighting_layers: Array[PackedByteArray] = []
+var last_id_data := PackedByteArray()
 var compute_error := ""
 var compute_dispatches := 0
 var cleaned_up := false
@@ -63,8 +56,10 @@ var _lighting_output := RID()
 var _output_size := Vector2i.ZERO
 var _compute_failed := false
 
+
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
+
 
 func _ensure_compute(rd: RenderingDevice, size: Vector2i) -> bool:
 	if _compute_failed or cleaned_up:
@@ -125,6 +120,7 @@ func _ensure_compute(rd: RenderingDevice, size: Vector2i) -> bool:
 			return false
 	return true
 
+
 func _make_uniforms(albedo_tex: RID, lighting_tex: RID) -> Array[RDUniform]:
 	var uniforms: Array[RDUniform] = []
 
@@ -156,7 +152,8 @@ func _make_uniforms(albedo_tex: RID, lighting_tex: RID) -> Array[RDUniform]:
 
 	return uniforms
 
-func _dispatch_layer(rd: RenderingDevice, albedo_tex: RID, lighting_tex: RID) -> Array[PackedByteArray]:
+
+func _dispatch(rd: RenderingDevice, albedo_tex: RID, lighting_tex: RID) -> Array[PackedByteArray]:
 	var uniforms := _make_uniforms(albedo_tex, lighting_tex)
 	var set_rid := UniformSetCacheRD.get_cache(_shader, 0, uniforms)
 	if not rd.uniform_set_is_valid(set_rid):
@@ -175,39 +172,31 @@ func _dispatch_layer(rd: RenderingDevice, albedo_tex: RID, lighting_tex: RID) ->
 		rd.texture_get_data(_lighting_output, 0),
 	]
 
+
 func _capture(rd: RenderingDevice, rb: RenderSceneBuffersRD) -> void:
 	if cleaned_up:
 		return
 	last_has_albedo = has_albedo
 	last_has_lighting = has_lighting
+	last_has_id = has_render_object_id
+	last_layer_valid = layer_accessors_valid
 	last_size = rb.get_internal_size()
-	last_view_count = view_count
 	last_msaa = rb.get_msaa_3d()
 	albedo_layers.clear()
 	lighting_layers.clear()
+	last_id_data = PackedByteArray()
+	if has_render_object_id:
+		last_id_data = rd.texture_get_data(render_object_id_texture, 0)
 	if not has_albedo or not has_lighting:
 		return
 	if not _ensure_compute(rd, last_size):
 		return
+	var result := _dispatch(rd, rb.get_albedo_texture(), rb.get_lighting_texture())
+	if result.is_empty():
+		return
+	albedo_layers.append(result[0])
+	lighting_layers.append(result[1])
 
-	if view_count > 1:
-		for layer in view_count:
-			var albedo_layer := rb.get_albedo_layer(layer)
-			var lighting_layer := rb.get_lighting_layer(layer)
-			if not albedo_layer.is_valid() or not lighting_layer.is_valid():
-				compute_error = "multiview layer accessor returned an invalid RID"
-				return
-			var result := _dispatch_layer(rd, albedo_layer, lighting_layer)
-			if result.is_empty():
-				return
-			albedo_layers.append(result[0])
-			lighting_layers.append(result[1])
-	else:
-		var albedo_result := _dispatch_layer(rd, rb.get_albedo_texture(), rb.get_lighting_texture())
-		if albedo_result.is_empty():
-			return
-		albedo_layers.append(albedo_result[0])
-		lighting_layers.append(albedo_result[1])
 
 func _cleanup_compute(rd: RenderingDevice) -> void:
 	if cleaned_up:
@@ -229,7 +218,8 @@ func _cleanup_compute(rd: RenderingDevice) -> void:
 		rd.free_rid(_shader)
 		_shader = RID()
 
-func _render_callback(callback_type: int, render_data: RenderData) -> void:
+
+func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	var rb := render_data.get_render_scene_buffers() as RenderSceneBuffersRD
 	if rb == null:
 		return
@@ -242,24 +232,16 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		_cleanup_compute(rd)
 		return
 
-	callback_count += 1
-	last_callback_type = callback_type
-	view_count = rb.get_view_count()
 	has_albedo = rb.has_albedo_texture()
 	has_lighting = rb.has_lighting_texture()
 	has_render_object_id = rb.has_render_object_id_texture()
 	albedo_texture = rb.get_albedo_texture() if has_albedo else RID()
 	lighting_texture = rb.get_lighting_texture() if has_lighting else RID()
 	render_object_id_texture = rb.get_render_object_id_texture() if has_render_object_id else RID()
-	layer_rid_valid.clear()
-	for layer in view_count:
-		layer_rid_valid.append(rb.get_albedo_layer(layer).is_valid() and rb.get_lighting_layer(layer).is_valid())
+	layer_accessors_valid = false
+	if has_albedo and has_lighting and has_render_object_id:
+		layer_accessors_valid = rb.get_albedo_layer(0).is_valid() and rb.get_lighting_layer(0).is_valid() and rb.get_render_object_id_layer(0).is_valid()
 
-	if toggle_lighting_on_callback and not toggle_done and callback_type == toggle_callback_type:
-		toggle_done = true
-		toggle_count += 1
-		needs_albedo_lighting = toggle_value
-
-	if readback_requested or auto_capture:
+	if readback_requested:
 		readback_requested = false
 		_capture(rd, rb)

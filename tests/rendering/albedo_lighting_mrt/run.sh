@@ -13,7 +13,8 @@ shift || true
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 LOG_FILE="$(mktemp "${TMPDIR:-/tmp}/albedo_lighting_mrt_test.XXXXXX")"
-trap 'rm -f "$LOG_FILE"' EXIT
+FILTERED_LOG="$(mktemp "${TMPDIR:-/tmp}/albedo_lighting_mrt_test_filtered.XXXXXX")"
+trap 'rm -f "$LOG_FILE" "$FILTERED_LOG"' EXIT
 
 set +e
 "$GODOT" --path "$SCRIPT_DIR" --rendering-driver vulkan --rendering-method forward_plus --fixed-fps 60 "$@" res://test.tscn 2>&1 | tee "$LOG_FILE"
@@ -23,8 +24,11 @@ set -e
 if [ "$status" -ne 0 ]; then
 	exit "$status"
 fi
-if grep -Eq '^(ERROR|SCRIPT ERROR|SHADER ERROR):' "$LOG_FILE"; then
+# test.gd intentionally triggers the one-time MSAA refusal error and asserts it
+# was reported exactly once through the engine Logger.
+grep -vF 'ERROR: Forward+ surface buffers are not supported with MSAA; rendering without them.' "$LOG_FILE" > "$FILTERED_LOG" || true
+if grep -Eq '^(ERROR|SCRIPT ERROR|SHADER ERROR):' "$FILTERED_LOG"; then
 	echo "Unexpected engine error output detected; failing albedo/lighting MRT test." >&2
 	exit 1
 fi
-GODOT_CHECK_CI_LOG_ALL_ERRORS=1 python3 "$REPO_ROOT/misc/scripts/check_ci_log.py" "$LOG_FILE"
+GODOT_CHECK_CI_LOG_ALL_ERRORS=1 python3 "$REPO_ROOT/misc/scripts/check_ci_log.py" "$FILTERED_LOG"

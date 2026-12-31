@@ -420,7 +420,12 @@ public:
 							"fragment",
 							"tesselation_control",
 							"tesselation_evaluation",
-							"compute"
+							"compute",
+							"raygen",
+							"any_hit",
+							"closest_hit",
+							"miss",
+							"intersection",
 						};
 
 						print_error("Error parsing shader '" + p_file + "', version '" + String(E.key) + "', stage '" + stage_str[i] + "':\n\n" + error);

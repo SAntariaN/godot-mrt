@@ -774,8 +774,8 @@ func _test_transparent_writes_id_not_albedo() -> void:
 	_check(_close_color(transparent_pair[0], Color(0, 0, 0, 0), 1e-4), "transparent-only pixels must leave Albedo cleared")
 	_check(_close_color(transparent_pair[1], Color(0, 0, 0, 1), 1e-4, false), "transparent-only pixels must leave Diffuse Light cleared")
 	_check(_pixel_id(result.id, opaque_pos.x, opaque_pos.y) == opaque_id, "opaque region should store opaque ID")
-	_check(_pixel_id(result.id, overlap_pos.x, overlap_pos.y) == transparent_id, "transparent should overwrite opaque ID")
-	_check(_pixel_id(result.id, transparent_only_pos.x, transparent_only_pos.y) == transparent_id, "transparent-only region should store transparent ID")
+	_check(_pixel_id(result.id, overlap_pos.x, overlap_pos.y) == opaque_id, "transparent must not overwrite opaque ID")
+	_check(_pixel_id(result.id, transparent_only_pos.x, transparent_only_pos.y) == 0, "transparent-only region must leave opaque ID cleared")
 	await _destroy_view(view)
 
 

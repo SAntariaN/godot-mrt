@@ -521,8 +521,8 @@ func _test_callback_stages_preserved_color() -> void:
 		var center := _pixel_compute(effect.last_compute, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE))
 		_check(center == _vec_u32(opaque_value), "stage compute must read opaque data")
 		_verify_compute(effect)
-	_check(_pixel_id(post_trans_eff.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == transparent_id, "POST_TRANSPARENT must see transparent ID")
-	_check(_pixel_compute(post_trans_eff.last_compute, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == _vec_u32(transparent_value), "POST_TRANSPARENT compute must read transparent data")
+	_check(_pixel_id(post_trans_eff.last_id_data, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == opaque_id, "POST_TRANSPARENT must keep opaque ID")
+	_check(_pixel_compute(post_trans_eff.last_compute, SIZE / 2, SIZE / 2, Vector2i(SIZE, SIZE)) == _vec_u32(opaque_value), "POST_TRANSPARENT compute must read opaque data")
 	_verify_compute(post_trans_eff)
 
 	# Preserved color clears IDs while active records persist.

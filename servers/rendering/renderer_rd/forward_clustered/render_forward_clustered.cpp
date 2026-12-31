@@ -386,7 +386,7 @@ uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_us
 }
 
 RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_diffuse_light_format() {
-	return RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32;
+	return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 }
 
 uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_diffuse_light_usage_bits() {

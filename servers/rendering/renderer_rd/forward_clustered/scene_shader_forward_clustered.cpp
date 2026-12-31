@@ -356,8 +356,10 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 	if (surface_buffer_transparent) {
 		// The transparent layer stores premultiplied color with coverage in alpha.
 		switch (BlendMode(blend_mode)) {
-			case BLEND_MODE_ADD: {
-				// Additive fragments contribute color but never cover the opaque scene.
+			case BLEND_MODE_ADD:
+			case BLEND_MODE_SUB: {
+				// These fragments change the color behind them but never cover it. Subtraction leaves negative layer color.
+				blend_attachment.alpha_blend_op = RD::BLEND_OP_ADD;
 				blend_attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
 				blend_attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
 			} break;
@@ -365,9 +367,8 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 				blend_attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
 				blend_attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 			} break;
-			case BLEND_MODE_SUB:
 			case BLEND_MODE_MUL: {
-				WARN_PRINT_ONCE("Forward+ surface buffers do not support subtractive or multiply transparent blending in the transparent layer.");
+				WARN_PRINT_ONCE("Forward+ surface buffers do not support multiply blending in the transparent layer.");
 			} break;
 			default: {
 			} break;

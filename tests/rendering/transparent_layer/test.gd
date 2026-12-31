@@ -398,6 +398,16 @@ func _test_composite_matches_request_off() -> void:
 	await _composite_case("mix", [{ "shader": SHADER_TRANSPARENT_MIX, "params": mix_params }])
 	await _composite_case("premul", [{ "shader": SHADER_TRANSPARENT_PREMUL, "params": premul_params }])
 	await _composite_case("add", [{ "shader": SHADER_TRANSPARENT_ADD, "params": add_params }])
+	var sub_params := { "albedo": Vector3(0.3, 0.1, 0.2), "alpha": 0.5 }
+	await _composite_case("sub", [{ "shader": SHADER_TRANSPARENT_SUB, "params": sub_params }])
+	await _composite_case("mix_then_sub", [
+		{ "shader": SHADER_TRANSPARENT_MIX, "params": mix_params, "pos": Vector3(-0.2, 0.0, 0.5), "priority": 0 },
+		{ "shader": SHADER_TRANSPARENT_SUB, "params": sub_params, "pos": Vector3(0.2, 0.0, 0.5), "priority": 1 },
+	])
+	await _composite_case("sub_then_mix", [
+		{ "shader": SHADER_TRANSPARENT_SUB, "params": sub_params, "pos": Vector3(-0.2, 0.0, 0.5), "priority": 0 },
+		{ "shader": SHADER_TRANSPARENT_MIX, "params": mix_params, "pos": Vector3(0.2, 0.0, 0.5), "priority": 1 },
+	])
 	await _composite_case("mix_over_add", [
 		{ "shader": SHADER_TRANSPARENT_MIX, "params": mix_params, "pos": Vector3(-0.2, 0.0, 0.5), "priority": 0 },
 		{ "shader": SHADER_TRANSPARENT_ADD, "params": add_params, "pos": Vector3(0.2, 0.0, 0.5), "priority": 1 },
@@ -620,28 +630,20 @@ func _test_request_off_color() -> void:
 
 
 func _test_unsupported_blend_warning() -> void:
-	var view_a := _create_view()
-	var effect_a := _add_effect(view_a, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_surface_buffers": true })
-	_add_transparent(view_a, SHADER_TRANSPARENT_SUB, {}, 1.4, Vector3.ZERO)
+	var view := _create_view()
+	var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_surface_buffers": true })
+	_add_transparent(view, SHADER_TRANSPARENT_MUL, {}, 1.4, Vector3.ZERO)
 	await _wait_frames(5)
-	var result_a := await _read_effect(effect_a)
-	_check(result_a.has_layer, "subtractive transparent must still create a layer")
-	await _destroy_view(view_a)
-
-	var view_b := _create_view()
-	var effect_b := _add_effect(view_b, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_surface_buffers": true })
-	_add_transparent(view_b, SHADER_TRANSPARENT_MUL, {}, 1.4, Vector3.ZERO)
-	await _wait_frames(5)
-	var result_b := await _read_effect(effect_b)
-	_check(result_b.has_layer, "multiply transparent must still create a layer")
-	await _destroy_view(view_b)
+	var result := await _read_effect(effect)
+	_check(result.has_layer, "multiply transparent must still create a layer")
+	await _destroy_view(view)
 
 	var warnings: Array[String] = _error_logger.get_warnings()
 	var warning_count := 0
 	for warning in warnings:
-		if warning.contains("do not support subtractive or multiply transparent blending"):
+		if warning.contains("do not support multiply blending"):
 			warning_count += 1
-	_check(warning_count == 1, "unsupported transparent blend modes must warn once, got " + str(warning_count))
+	_check(warning_count == 1, "unsupported multiply blending must warn once, got " + str(warning_count))
 
 
 func _run() -> void:

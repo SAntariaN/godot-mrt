@@ -267,7 +267,7 @@
 		<method name="get_transparent_render_object_id_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the borrowed [code]R32_UINT[/code] transparent layer render object ID texture, or an empty RID if [method has_transparent_layer] is [code]false[/code]. Each pixel stores the render object ID of the last drawn transparent object, or [code]0[/code] where no transparent was drawn. Opaque geometry and [method get_render_object_id_texture] are not modified by transparents.
+				Returns the borrowed [code]R32_UINT[/code] transparent layer render object ID texture, or an empty RID if [method has_transparent_layer] is [code]false[/code]. Each pixel stores the render object ID of the last drawn transparent object, or [code]0[/code] where no transparent was drawn. Fully transparent pixels of an object also store its ID. Opaque geometry and [method get_render_object_id_texture] are not modified by transparents.
 			</description>
 		</method>
 		<method name="get_use_debanding" qualifiers="const">

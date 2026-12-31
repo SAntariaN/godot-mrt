@@ -103,18 +103,6 @@
 				If [param msaa] is [code]true[/code] and MSAA is enabled, this returns the MSAA variant of the buffer.
 			</description>
 		</method>
-		<method name="get_fsr_sharpness" qualifiers="const">
-			<return type="float" />
-			<description>
-				Returns the FSR sharpness value used while rendering the 3D content (if [method get_scaling_3d_mode] is an FSR mode).
-			</description>
-		</method>
-		<method name="get_internal_size" qualifiers="const">
-			<return type="Vector2i" />
-			<description>
-				Returns the internal size of the render buffer (size before upscaling) with which textures are created by default.
-			</description>
-		</method>
 		<method name="get_diffuse_light_layer">
 			<return type="RID" />
 			<param index="0" name="layer" type="int" />
@@ -126,6 +114,18 @@
 			<return type="RID" />
 			<description>
 				Returns the borrowed [code]B10G11R11_UFLOAT_PACK32[/code] Diffuse Light texture requested by [member CompositorEffect.needs_surface_buffers] for the current view, or an empty RID if outputs are unavailable (unrequested, reflection probes, unsupported renderer, or a refused MSAA/multiview request). The texture has no alpha channel, is single-sample with no mipmaps, and is created for color attachment and sampling only; sample it in shaders and do not bind it as a storage image. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]diffuse_light[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
+			</description>
+		</method>
+		<method name="get_fsr_sharpness" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the FSR sharpness value used while rendering the 3D content (if [method get_scaling_3d_mode] is an FSR mode).
+			</description>
+		</method>
+		<method name="get_internal_size" qualifiers="const">
+			<return type="Vector2i" />
+			<description>
+				Returns the internal size of the render buffer (size before upscaling) with which textures are created by default.
 			</description>
 		</method>
 		<method name="get_msaa_3d" qualifiers="const">

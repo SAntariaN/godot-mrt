@@ -3375,6 +3375,7 @@ void RenderForwardClustered::_render_material(const Transform3D &p_cam_transform
 	RenderSceneDataRD scene_data;
 	scene_data.cam_projection = p_cam_projection;
 	scene_data.cam_transform = p_cam_transform;
+	scene_data.cam_orthogonal = p_cam_orthogonal;
 	scene_data.view_projection[0] = p_cam_projection;
 	scene_data.dual_paraboloid_side = 0;
 	scene_data.material_uv2_mode = false;

@@ -112,6 +112,17 @@ void light() {
 }
 """
 
+const SHADER_NEGATIVE_LIGHT := """
+shader_type spatial;
+void fragment() {
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+}
+void light() {
+	DIFFUSE_LIGHT -= LIGHT_COLOR * ATTENUATION;
+}
+"""
+
 const SHADER_PREMUL_LIT := """
 shader_type spatial;
 uniform vec3 albedo = vec3(0.2, 0.4, 0.6);
@@ -660,6 +671,29 @@ func _test_outputs_independent() -> void:
 	await _destroy_view(view)
 
 
+func _test_diffuse_light_format() -> void:
+	var view := _create_view()
+	var effect := _add_effect(view, CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, { "needs_surface_buffers": true })
+	var quad := _add_quad(view, _make_material(SHADER_BASE, { "specular": 0.0 }))
+	var light := _add_directional_light(view)
+	light.light_color = Color(0.83, 0.71, 0.57)
+	await _wait_frames(4)
+
+	# A white surface without specular writes the same light to the RGBA16F color buffer.
+	var lit := await _read_center(view, effect)
+	_check(lit.dl.r > 0.1 and lit.dl.g > 0.1 and lit.dl.b > 0.1, "precision check needs nonzero light in every channel")
+	for channel in 3:
+		_check(abs(lit.dl[channel] / lit.col[channel] - 1.0) < 0.002, "diffuse light must keep half-float precision, got " + str(lit.dl) + " for " + str(lit.col))
+	_check(lit.dl.a == 1.0, "diffuse light alpha must be 1 on opaque geometry")
+	_check(_pixel_pair(lit.result, 0, 0)[1] == Color(0, 0, 0, 0), "background diffuse light must be cleared, including alpha")
+
+	quad.material_override = _make_material(SHADER_NEGATIVE_LIGHT)
+	await _wait_frames(3)
+	var negative := await _read_center(view, effect)
+	_check(negative.dl == Color(0, 0, 0, 1), "negative diffuse light must clamp to 0, got " + str(negative.dl))
+	await _destroy_view(view)
+
+
 func _test_color_unchanged() -> void:
 	var view := _create_view()
 	view.environment.background_color = Color(0.12, 0.16, 0.22)
@@ -897,6 +931,7 @@ func _run() -> void:
 		await _test_multiple_viewports()
 		await _test_material_paths()
 		await _test_outputs_independent()
+		await _test_diffuse_light_format()
 		await _test_color_unchanged()
 		await _test_transparent_writes_id_not_albedo()
 		await _test_fog_and_premul_separation()

@@ -148,7 +148,7 @@ public:
 
 		RID get_render_object_id(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, p_layer, 0); }
 		RID get_albedo(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, p_layer, 0); }
-		RID get_lighting(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, p_layer, 0); }
+		RID get_diffuse_light(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT, p_layer, 0); }
 
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
@@ -175,9 +175,11 @@ public:
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_render_object_id_format();
-		static uint32_t get_render_object_id_usage_bits(bool p_storage);
-		static RD::DataFormat get_albedo_lighting_format();
-		static uint32_t get_albedo_lighting_usage_bits(bool p_storage);
+		static uint32_t get_render_object_id_usage_bits();
+		static RD::DataFormat get_albedo_format();
+		static uint32_t get_albedo_usage_bits();
+		static RD::DataFormat get_diffuse_light_format();
+		static uint32_t get_diffuse_light_usage_bits();
 	};
 
 private:

@@ -348,7 +348,7 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 #endif
 
 	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors,
-	// attachments 3-5: Render Object ID, Albedo, Lighting when surface buffers are requested.
+	// attachments 3-5: Render Object ID, Albedo, Diffuse Light when surface buffers are requested.
 	const bool use_surface_buffers = p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS && (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SURFACE_BUFFERS);
 	const int color_pass_attachment_count = use_surface_buffers ? 6 : 3;
 	RD::PipelineColorBlendState::Attachment blend_attachment = blend_mode_to_blend_attachment(BlendMode(blend_mode));

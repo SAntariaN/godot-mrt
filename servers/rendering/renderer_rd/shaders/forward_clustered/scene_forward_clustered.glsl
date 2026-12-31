@@ -1037,20 +1037,10 @@ layout(location = 0) out vec4 frag_color;
 layout(location = 2) out vec2 motion_vector;
 #endif
 
-#ifdef USE_RENDER_OBJECT_ID_MRT
+#ifdef USE_SURFACE_BUFFERS_MRT
 layout(location = 3) out uint render_object_id_output;
-#endif
-
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_RENDER_DEPTH)
-#ifdef USE_RENDER_OBJECT_ID_MRT
-#define ALBEDO_MRT_LOCATION 4
-#define LIGHTING_MRT_LOCATION 5
-#else
-#define ALBEDO_MRT_LOCATION 3
-#define LIGHTING_MRT_LOCATION 4
-#endif
-layout(location = ALBEDO_MRT_LOCATION) out vec4 albedo_mrt_output;
-layout(location = LIGHTING_MRT_LOCATION) out vec4 lighting_mrt_output;
+layout(location = 4) out vec4 albedo_mrt_output;
+layout(location = 5) out vec4 lighting_mrt_output;
 #endif
 
 #include "../scene_forward_aa_inc.glsl"
@@ -1186,7 +1176,7 @@ vec3 encode24(vec3 v) {
 void fragment_shader(in SceneData scene_data) {
 	uint instance_index = instance_index_interp;
 
-#ifdef USE_ALBEDO_LIGHTING_MRT
+#ifdef USE_SURFACE_BUFFERS_MRT
 	vec3 mrt_pre_fog_color = vec3(0.0, 0.0, 0.0);
 #endif
 
@@ -1701,7 +1691,7 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
 	WhiteLightState white_state = WhiteLightState(hvec3(0.0), hvec3(0.0), hvec3(1.0), hvec3(1.0));
 	vec3 mrt_white_lighting = vec3(0.0, 0.0, 0.0);
 	vec3 white_ambient = vec3(0.0, 0.0, 0.0);
@@ -1925,7 +1915,7 @@ void fragment_shader(in SceneData scene_data) {
 						vec3 specular_light_color = max(specular_irradiance, vec3(0.0)) / max(NdotL, 0.1);
 
 						vec3 f0 = F0(metallic, specular, albedo);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 						hvec3 fake_f0_white = F0(metallic, specular, vec3(1.0));
 						WhiteLightState fake_white = WhiteLightState(hvec3(0.0), hvec3(0.0), fake_f0_white, hvec3(1.0));
 #endif
@@ -1956,12 +1946,12 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 								diffuse_light_discarded,
 								direct_specular_light
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 								,
 								fake_white
 #endif
 						);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 						white_state.specular += fake_white.specular;
 #endif
 					}
@@ -2242,7 +2232,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 	}
 
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 	white_ambient = ambient_light;
 	white_indirect_specular = indirect_specular_light;
 #endif
@@ -2261,7 +2251,7 @@ void fragment_shader(in SceneData scene_data) {
 			vec3 bounce_occlusion = max(x, ((x * a + b) * x + c) * x);
 			ambient_light *= bounce_occlusion;
 		}
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 		{
 			vec3 white_a = vec3(2.0404) * vec3(1.0) - vec3(0.3324);
 			vec3 white_b = vec3(-4.7951) * vec3(1.0) + vec3(0.6417);
@@ -2273,7 +2263,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #else // MULTI_BOUNCE_OCCLUSION_ENABLED
 		ambient_light *= ao;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 		white_ambient *= ao;
 #endif
 #endif // MULTI_BOUNCE_OCCLUSION_ENABLED
@@ -2309,7 +2299,7 @@ void fragment_shader(in SceneData scene_data) {
 
 		float specular_occlusion = area / (M_TAU * (1.0 - cos_a_s));
 		indirect_specular_light *= specular_occlusion;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 		white_indirect_specular *= specular_occlusion;
 #endif
 #else // BENT_NORMAL_MAP_USED
@@ -2321,7 +2311,7 @@ void fragment_shader(in SceneData scene_data) {
 		// Low enough for occlusion, high enough for reaction to lights and shadows.
 		specular_occlusion = max(min(reflective_f * specular_occlusion * 10.0, 1.0), specular_occlusion);
 		indirect_specular_light *= specular_occlusion;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 #ifdef MULTI_BOUNCE_OCCLUSION_ENABLED
 		float specular_occlusion_white = (white_ambient.r * 0.3 + white_ambient.g * 0.59 + white_ambient.b * 0.11) * 2.0;
 		specular_occlusion_white = min(specular_occlusion_white * 4.0, 1.0);
@@ -2343,7 +2333,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_MULTIVIEW
 			ambient_light *= 1.0 - ssil.a;
 			ambient_light += ssil.rgb * albedo.rgb;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 			white_ambient *= 1.0 - ssil.a;
 			white_ambient += ssil.rgb;
 #endif
@@ -2380,7 +2370,7 @@ void fragment_shader(in SceneData scene_data) {
 
 			// Alpha is premultiplied.
 			indirect_specular_light = indirect_specular_light * (1.0 - ssr.a) + ssr.rgb;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 			white_indirect_specular = white_indirect_specular * (1.0 - ssr.a) + ssr.rgb;
 #endif
 		}
@@ -2392,7 +2382,7 @@ void fragment_shader(in SceneData scene_data) {
 
 	//this saves some VGPRs
 	vec3 f0 = F0(metallic, specular, albedo);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 	white_state.f0_white = F0(metallic, specular, vec3(1.0));
 #endif
 
@@ -2402,7 +2392,7 @@ void fragment_shader(in SceneData scene_data) {
 	// 1.5. We recompute f0 by first computing its IOR, then reconverting to f0
 	// by using the correct interface
 	f0 = mix(f0, f0_Clear_Coat_To_Surface(f0), clearcoat);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 	white_state.f0_white = mix(white_state.f0_white, f0_Clear_Coat_To_Surface(white_state.f0_white), clearcoat);
 #endif
 #endif
@@ -2412,7 +2402,7 @@ void fragment_shader(in SceneData scene_data) {
 #if defined(DIFFUSE_TOON)
 		//simplify for toon, as
 		indirect_specular_light *= specular * metallic * albedo * 2.0;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 		white_indirect_specular *= specular * metallic * 1.0 * 2.0;
 #endif
 #else
@@ -2421,14 +2411,14 @@ void fragment_shader(in SceneData scene_data) {
 		vec2 envBRDF = prefiltered_dfg(roughness, NdotV);
 		// Multiscattering
 		energy_compensation = get_energy_compensation(f0, envBRDF.y);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 		white_state.energy_compensation_white = get_energy_compensation(white_state.f0_white, envBRDF.y);
 #endif
 
 		// cheap luminance approximation
 		float f90 = clamp(50.0 * f0.g, metallic, 1.0);
 		indirect_specular_light *= energy_compensation * ((f90 - f0) * envBRDF.x + f0 * envBRDF.y);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 		float f90_white = clamp(50.0 * white_state.f0_white.g, metallic, 1.0);
 		white_indirect_specular *= white_state.energy_compensation_white * ((f90_white - white_state.f0_white) * envBRDF.x + white_state.f0_white * envBRDF.y);
 #endif
@@ -2447,7 +2437,7 @@ void fragment_shader(in SceneData scene_data) {
 		// Clearcoat Layer
 		// We don't need DFG for clearcoat, so we can use the fresnel directly.
 		indirect_specular_light += cc_specular_light * F;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 		white_ambient *= cc_attenuation;
 		white_indirect_specular *= cc_attenuation;
 		white_indirect_specular += cc_specular_light * F;
@@ -2466,7 +2456,7 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += diffuse_light_interp.rgb;
 	direct_specular_light += specular_light_interp.rgb * f0;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 	white_state.diffuse += diffuse_light_interp.rgb;
 	white_state.specular += specular_light_interp.rgb * white_state.f0_white;
 #endif
@@ -2723,7 +2713,7 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef USE_VERTEX_LIGHTING
 					diffuse_light *= mix(1.0, shadow, diffuse_light_interp.a);
 					direct_specular_light *= mix(1.0, shadow, specular_light_interp.a);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 					white_state.diffuse *= mix(1.0, shadow, diffuse_light_interp.a);
 					white_state.specular *= mix(1.0, shadow, specular_light_interp.a);
 #endif
@@ -2757,7 +2747,7 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef USE_VERTEX_LIGHTING
 			diffuse_light *= mix(1.0, shadowmask, diffuse_light_interp.a);
 			direct_specular_light *= mix(1.0, shadowmask, specular_light_interp.a);
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 			white_state.diffuse *= mix(1.0, shadowmask, diffuse_light_interp.a);
 			white_state.specular *= mix(1.0, shadowmask, specular_light_interp.a);
 #endif
@@ -2893,7 +2883,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 					diffuse_light,
 					direct_specular_light
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 					,
 					white_state
 #endif
@@ -2960,7 +2950,7 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 						,
 						white_state
 #endif
@@ -3026,7 +3016,7 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 						,
 						white_state
 #endif
@@ -3092,7 +3082,7 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 						,
 						white_state
 #endif
@@ -3277,7 +3267,7 @@ void fragment_shader(in SceneData scene_data) {
 	// apply metallic
 	diffuse_light *= 1.0 - metallic;
 	ambient_light *= 1.0 - metallic;
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_UNSHADED)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_UNSHADED)
 	white_state.diffuse *= ao;
 	white_state.specular *= ao;
 	white_state.diffuse *= 1.0 - metallic;
@@ -3304,7 +3294,7 @@ void fragment_shader(in SceneData scene_data) {
 	diffuse_buffer = vec4(emission + diffuse_light + ambient_light, sss_strength);
 	specular_buffer = vec4(direct_specular_light + indirect_specular_light, metallic);
 #endif
-#ifdef USE_ALBEDO_LIGHTING_MRT
+#ifdef USE_SURFACE_BUFFERS_MRT
 	mrt_pre_fog_color = diffuse_buffer.rgb + specular_buffer.rgb;
 #endif
 
@@ -3323,7 +3313,7 @@ void fragment_shader(in SceneData scene_data) {
 	frag_color = vec4(emission + ambient_light + diffuse_light + direct_specular_light + indirect_specular_light, alpha);
 //frag_color = vec4(1.0);
 #endif //USE_NO_SHADING
-#ifdef USE_ALBEDO_LIGHTING_MRT
+#ifdef USE_SURFACE_BUFFERS_MRT
 	mrt_pre_fog_color = frag_color.rgb;
 #endif
 
@@ -3337,7 +3327,7 @@ void fragment_shader(in SceneData scene_data) {
 
 #endif //MODE_SEPARATE_SPECULAR
 
-#if defined(USE_ALBEDO_LIGHTING_MRT) && !defined(MODE_RENDER_DEPTH)
+#if defined(USE_SURFACE_BUFFERS_MRT) && !defined(MODE_RENDER_DEPTH)
 #ifdef MODE_UNSHADED
 	albedo_mrt_output = vec4(mrt_pre_fog_color, 1.0);
 	lighting_mrt_output = vec4(vec3(1.0), 0.5);
@@ -3355,7 +3345,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #endif
 
-#ifdef USE_RENDER_OBJECT_ID_MRT
+#ifdef USE_SURFACE_BUFFERS_MRT
 	render_object_id_output = floatBitsToUint(instances.data[instance_index].compressed_aabb_position_pad.w);
 #endif
 

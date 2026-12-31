@@ -65,17 +65,9 @@ void CompositorEffect::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_needs_separate_specular"), &CompositorEffect::get_needs_separate_specular);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_separate_specular"), "set_needs_separate_specular", "get_needs_separate_specular");
 
-	ClassDB::bind_method(D_METHOD("set_needs_render_object_id", "enable"), &CompositorEffect::set_needs_render_object_id);
-	ClassDB::bind_method(D_METHOD("get_needs_render_object_id"), &CompositorEffect::get_needs_render_object_id);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_render_object_id"), "set_needs_render_object_id", "get_needs_render_object_id");
-
-	ClassDB::bind_method(D_METHOD("set_needs_render_object_data", "enable"), &CompositorEffect::set_needs_render_object_data);
-	ClassDB::bind_method(D_METHOD("get_needs_render_object_data"), &CompositorEffect::get_needs_render_object_data);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_render_object_data"), "set_needs_render_object_data", "get_needs_render_object_data");
-
-	ClassDB::bind_method(D_METHOD("set_needs_albedo_lighting", "enable"), &CompositorEffect::set_needs_albedo_lighting);
-	ClassDB::bind_method(D_METHOD("get_needs_albedo_lighting"), &CompositorEffect::get_needs_albedo_lighting);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_albedo_lighting"), "set_needs_albedo_lighting", "get_needs_albedo_lighting");
+	ClassDB::bind_method(D_METHOD("set_needs_surface_buffers", "enable"), &CompositorEffect::set_needs_surface_buffers);
+	ClassDB::bind_method(D_METHOD("get_needs_surface_buffers"), &CompositorEffect::get_needs_surface_buffers);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "needs_surface_buffers"), "set_needs_surface_buffers", "get_needs_surface_buffers");
 
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_PRE_OPAQUE)
 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_OPAQUE)
@@ -200,43 +192,17 @@ bool CompositorEffect::get_needs_separate_specular() const {
 	return needs_separate_specular;
 }
 
-void CompositorEffect::set_needs_render_object_id(bool p_enabled) {
-	needs_render_object_id = p_enabled;
+void CompositorEffect::set_needs_surface_buffers(bool p_enabled) {
+	needs_surface_buffers = p_enabled;
 	if (rid.is_valid()) {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		ERR_FAIL_NULL(rs);
-		rs->compositor_effect_set_flag(rid, RSE::CompositorEffectFlags::COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_ID, needs_render_object_id);
+		rs->compositor_effect_set_flag(rid, RSE::CompositorEffectFlags::COMPOSITOR_EFFECT_FLAG_NEEDS_SURFACE_BUFFERS, needs_surface_buffers);
 	}
 }
 
-bool CompositorEffect::get_needs_render_object_id() const {
-	return needs_render_object_id;
-}
-
-void CompositorEffect::set_needs_render_object_data(bool p_enabled) {
-	needs_render_object_data = p_enabled;
-	if (rid.is_valid()) {
-		RenderingServer *rs = RenderingServer::get_singleton();
-		ERR_FAIL_NULL(rs);
-		rs->compositor_effect_set_flag(rid, RSE::CompositorEffectFlags::COMPOSITOR_EFFECT_FLAG_NEEDS_RENDER_OBJECT_DATA, needs_render_object_data);
-	}
-}
-
-bool CompositorEffect::get_needs_render_object_data() const {
-	return needs_render_object_data;
-}
-
-void CompositorEffect::set_needs_albedo_lighting(bool p_enabled) {
-	needs_albedo_lighting = p_enabled;
-	if (rid.is_valid()) {
-		RenderingServer *rs = RenderingServer::get_singleton();
-		ERR_FAIL_NULL(rs);
-		rs->compositor_effect_set_flag(rid, RSE::CompositorEffectFlags::COMPOSITOR_EFFECT_FLAG_NEEDS_ALBEDO_LIGHTING, needs_albedo_lighting);
-	}
-}
-
-bool CompositorEffect::get_needs_albedo_lighting() const {
-	return needs_albedo_lighting;
+bool CompositorEffect::get_needs_surface_buffers() const {
+	return needs_surface_buffers;
 }
 
 CompositorEffect::CompositorEffect() {

@@ -123,8 +123,8 @@ void commit_render_object_data_view_states(RID p_old_buffer, RID p_new_buffer, u
 	}
 }
 
-// Reflection probes never expose render object data, and views without a valid
-// Forward+ render buffer cannot request it.
-inline bool render_object_data_view_requested(bool p_needs_data, bool p_is_reflection_probe, bool p_render_buffer_valid) {
-	return p_needs_data && !p_is_reflection_probe && p_render_buffer_valid;
+// Reflection probes never expose surface buffers, and views without a valid
+// Forward+ render buffer cannot request them.
+inline bool render_object_data_view_requested(bool p_needs_buffers, bool p_is_reflection_probe, bool p_render_buffer_valid) {
+	return p_needs_buffers && !p_is_reflection_probe && p_render_buffer_valid;
 }

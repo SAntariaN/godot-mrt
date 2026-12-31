@@ -2832,9 +2832,6 @@
 		<constant name="PIPELINE_SPECIALIZATION_CONSTANT_TYPE_FLOAT" value="2" enum="PipelineSpecializationConstantType">
 			Floating-point specialization constant.
 		</constant>
-		<constant name="SUPPORTS_MULTIVIEW" value="0" enum="Features">
-			Support for multiview rendering.
-		</constant>
 		<constant name="SUPPORTS_METALFX_SPATIAL" value="3" enum="Features">
 			Support for MetalFX spatial upscaling.
 		</constant>

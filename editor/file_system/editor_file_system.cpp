@@ -576,6 +576,10 @@ bool EditorFileSystem::_is_test_for_reimport_needed(const String &p_path, uint64
 			}
 		}
 	}
+	// Editing an include does not change the modification time of the shaders that use it.
+	if (p_path.get_extension() == "glsl" && !ResourceFormatImporter::get_singleton()->are_import_settings_valid(p_path)) {
+		return true;
+	}
 	return false;
 }
 

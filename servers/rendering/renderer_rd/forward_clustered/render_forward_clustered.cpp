@@ -98,7 +98,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::set_surface_buffe
 	if (!p_enabled && render_buffers) {
 		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
 		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
-		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT);
 	}
 }
 
@@ -109,10 +109,10 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_surface_bu
 		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, get_render_object_id_format(), get_render_object_id_usage_bits());
 	}
 	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO)) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, get_albedo_lighting_format(), get_albedo_lighting_usage_bits());
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, get_albedo_format(), get_albedo_usage_bits());
 	}
-	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING)) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, get_albedo_lighting_format(), get_albedo_lighting_usage_bits());
+	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT)) {
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT, get_diffuse_light_format(), get_diffuse_light_usage_bits());
 	}
 }
 
@@ -241,12 +241,12 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 		ensure_surface_buffers();
 		RID render_object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
 		RID albedo = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
-		RID lighting = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+		RID diffuse_light = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT);
 		if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
 			RID vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
-			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, lighting, depth, vrs_texture);
+			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, diffuse_light, depth, vrs_texture);
 		} else {
-			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, lighting, depth);
+			return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, render_object_id, albedo, diffuse_light, depth);
 		}
 	}
 
@@ -301,9 +301,9 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_specular_only_
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_surface_buffers_only_fb() {
 	RID render_object_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
 	RID albedo = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
-	RID lighting = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+	RID diffuse_light = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT);
 
-	return FramebufferCacheRD::get_singleton()->get_cache(render_object_id, albedo, lighting);
+	return FramebufferCacheRD::get_singleton()->get_cache(render_object_id, albedo, diffuse_light);
 }
 
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_velocity_only_fb() {
@@ -346,11 +346,19 @@ uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_render_ob
 	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 }
 
-RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_format() {
-	return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_format() {
+	return RD::DATA_FORMAT_R8G8B8A8_SRGB;
 }
 
-uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_usage_bits() {
+uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_usage_bits() {
+	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+}
+
+RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_diffuse_light_format() {
+	return RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32;
+}
+
+uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_diffuse_light_usage_bits() {
 	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 }
 
@@ -2553,7 +2561,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					if (surface_buffers) {
 						c.push_back(Color(0, 0, 0, 0)); // Render object ID.
 						c.push_back(Color(0, 0, 0, 0)); // Albedo.
-						c.push_back(Color(0, 0, 0, 0)); // Lighting.
+						c.push_back(Color(0, 0, 0, 0)); // Diffuse Light.
 					}
 				}
 			}
@@ -4938,9 +4946,12 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_usage_bits();
 		attachments.push_back(attachment);
 
-		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_format();
-		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_usage_bits();
+		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_format();
+		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_usage_bits();
 		attachments.push_back(attachment);
+
+		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_diffuse_light_format();
+		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_diffuse_light_usage_bits();
 		attachments.push_back(attachment);
 	}
 

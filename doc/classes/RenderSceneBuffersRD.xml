@@ -66,7 +66,7 @@
 		<method name="get_albedo_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the borrowed [code]RGBA16F[/code] Albedo texture requested by [member CompositorEffect.needs_surface_buffers] for the current view, or an empty RID if outputs are unavailable (unrequested, reflection probes, unsupported renderer, or a refused MSAA/multiview request). The texture is single-sample with no mipmaps. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]albedo[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
+				Returns the borrowed [code]R8G8B8A8_SRGB[/code] Albedo texture requested by [member CompositorEffect.needs_surface_buffers] for the current view, or an empty RID if outputs are unavailable (unrequested, reflection probes, unsupported renderer, or a refused MSAA/multiview request). The texture is single-sample with no mipmaps and is created for color attachment and sampling only; sample it in shaders and do not bind it as a storage image. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]albedo[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
 			</description>
 		</method>
 		<method name="get_color_layer">
@@ -115,17 +115,17 @@
 				Returns the internal size of the render buffer (size before upscaling) with which textures are created by default.
 			</description>
 		</method>
-		<method name="get_lighting_layer">
+		<method name="get_diffuse_light_layer">
 			<return type="RID" />
 			<param index="0" name="layer" type="int" />
 			<description>
-				Returns a borrowed RID for the Forward+ Lighting texture at the specified layer, or an empty RID if Lighting outputs are unavailable for this view. Surface buffers are single-view, so only layer [code]0[/code] is valid; any other layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
+				Returns a borrowed RID for the Forward+ Diffuse Light texture at the specified layer, or an empty RID if Diffuse Light outputs are unavailable for this view. Surface buffers are single-view, so only layer [code]0[/code] is valid; any other layer logs an error and returns an empty RID. This is non-const because it lazily creates the slice view, like [method get_render_object_id_layer]. The returned RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
 			</description>
 		</method>
-		<method name="get_lighting_texture" qualifiers="const">
+		<method name="get_diffuse_light_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the borrowed [code]RGBA16F[/code] Lighting texture requested by [member CompositorEffect.needs_surface_buffers] for the current view, or an empty RID if outputs are unavailable (unrequested, reflection probes, unsupported renderer, or a refused MSAA/multiview request). The texture is single-sample with no mipmaps. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]lighting[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
+				Returns the borrowed [code]B10G11R11_UFLOAT_PACK32[/code] Diffuse Light texture requested by [member CompositorEffect.needs_surface_buffers] for the current view, or an empty RID if outputs are unavailable (unrequested, reflection probes, unsupported renderer, or a refused MSAA/multiview request). The texture has no alpha channel, is single-sample with no mipmaps, and is created for color attachment and sampling only; sample it in shaders and do not bind it as a storage image. The RID is owned by the render buffers and must not be freed by the caller; it remains valid until resize, reconfigure, disabling the request, clearing the context, or destruction. It is exposed here as an internal/experimental render-buffer texture, and is also available as the [code]diffuse_light[/code] texture under the [code]forward_clustered[/code] context through the generic texture accessors. Uniforms that reference the RID must be rebuilt when it changes (for example [UniformSetCacheRD] users fetch the current accessor each frame; manual uniform sets must check [method RenderingDevice.uniform_set_is_valid] before rebinding and must not free invalidated old sets).
 			</description>
 		</method>
 		<method name="get_msaa_3d" qualifiers="const">
@@ -175,7 +175,7 @@
 		<method name="get_render_object_id_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the [code]R32_UINT[/code] render object ID texture. Returns an empty RID if no compositor effect requested surface buffers or if the request was refused for MSAA/multiview. See [member CompositorEffect.needs_surface_buffers].
+				Returns the [code]R32_UINT[/code] render object ID texture. Returns an empty RID if no compositor effect requested surface buffers or if the request was refused for MSAA/multiview. The texture is created for color attachment and sampling only. See [member CompositorEffect.needs_surface_buffers].
 			</description>
 		</method>
 		<method name="get_render_target" qualifiers="const">
@@ -295,13 +295,13 @@
 		<method name="has_albedo_texture" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_surface_buffers]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or when the request was refused for MSAA/multiview. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
+				Returns [code]true[/code] when valid Forward+ Albedo and Diffuse Light textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_surface_buffers]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or when the request was refused for MSAA/multiview. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
 			</description>
 		</method>
-		<method name="has_lighting_texture" qualifiers="const">
+		<method name="has_diffuse_light_texture" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] when valid Forward+ Albedo and Lighting textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_surface_buffers]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or when the request was refused for MSAA/multiview. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
+				Returns [code]true[/code] when valid Forward+ Albedo and Diffuse Light textures are currently allocated for this view because an effect requested [member CompositorEffect.needs_surface_buffers]. Returns [code]false[/code] when unrequested, for reflection probes, on unsupported renderers, or when the request was refused for MSAA/multiview. The check is only reliable for the current frame's callbacks; textures are allocated or freed on the next 3D render after the request changes.
 			</description>
 		</method>
 		<method name="has_render_object_data_buffer" qualifiers="const">

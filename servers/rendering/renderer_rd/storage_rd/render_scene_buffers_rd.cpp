@@ -73,9 +73,9 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_albedo_texture"), &RenderSceneBuffersRD::has_albedo_texture);
 	ClassDB::bind_method(D_METHOD("get_albedo_texture"), &RenderSceneBuffersRD::get_albedo_texture);
 	ClassDB::bind_method(D_METHOD("get_albedo_layer", "layer"), &RenderSceneBuffersRD::get_albedo_layer);
-	ClassDB::bind_method(D_METHOD("has_lighting_texture"), &RenderSceneBuffersRD::has_lighting_texture);
-	ClassDB::bind_method(D_METHOD("get_lighting_texture"), &RenderSceneBuffersRD::get_lighting_texture);
-	ClassDB::bind_method(D_METHOD("get_lighting_layer", "layer"), &RenderSceneBuffersRD::get_lighting_layer);
+	ClassDB::bind_method(D_METHOD("has_diffuse_light_texture"), &RenderSceneBuffersRD::has_diffuse_light_texture);
+	ClassDB::bind_method(D_METHOD("get_diffuse_light_texture"), &RenderSceneBuffersRD::get_diffuse_light_texture);
+	ClassDB::bind_method(D_METHOD("get_diffuse_light_layer", "layer"), &RenderSceneBuffersRD::get_diffuse_light_layer);
 	ClassDB::bind_method(D_METHOD("has_render_object_data_buffer"), &RenderSceneBuffersRD::has_render_object_data_buffer);
 	ClassDB::bind_method(D_METHOD("get_render_object_data_buffer"), &RenderSceneBuffersRD::get_render_object_data_buffer);
 	ClassDB::bind_method(D_METHOD("get_render_object_data_record_count"), &RenderSceneBuffersRD::get_render_object_data_record_count);
@@ -846,22 +846,22 @@ RID RenderSceneBuffersRD::get_albedo_layer(uint32_t p_layer) {
 	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, p_layer, 0);
 }
 
-bool RenderSceneBuffersRD::has_lighting_texture() const {
-	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING) && get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING).is_valid();
+bool RenderSceneBuffersRD::has_diffuse_light_texture() const {
+	return has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT) && get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT).is_valid();
 }
 
-RID RenderSceneBuffersRD::get_lighting_texture() const {
-	if (!has_lighting_texture()) {
+RID RenderSceneBuffersRD::get_diffuse_light_texture() const {
+	if (!has_diffuse_light_texture()) {
 		return RID();
 	}
-	return get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING);
+	return get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT);
 }
 
-RID RenderSceneBuffersRD::get_lighting_layer(uint32_t p_layer) {
-	if (!has_lighting_texture()) {
+RID RenderSceneBuffersRD::get_diffuse_light_layer(uint32_t p_layer) {
+	if (!has_diffuse_light_texture()) {
 		return RID();
 	}
-	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, p_layer, 0);
+	return get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT, p_layer, 0);
 }
 
 void RenderSceneBuffersRD::_set_render_object_data_state(RID p_buffer, uint32_t p_record_count, bool p_requested) {

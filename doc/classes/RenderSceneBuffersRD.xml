@@ -258,6 +258,18 @@
 				Returns a specific view of a slice (layer or mipmap) for a cached texture.
 			</description>
 		</method>
+		<method name="get_transparent_color_texture" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the borrowed [code]RGBA16F[/code] transparent layer color texture holding premultiplied color with coverage in alpha, or an empty RID if [method has_transparent_layer] is [code]false[/code]. The engine does not composite it; combine it with the opaque color in [constant CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT] using [code]final.rgb = layer.rgb + opaque.rgb * (1 - layer.a)[/code]. The RID is owned by the render buffers and becomes invalid after resize, reconfigure, disable, context clear, or destruction.
+			</description>
+		</method>
+		<method name="get_transparent_render_object_id_texture" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the borrowed [code]R32_UINT[/code] transparent layer render object ID texture, or an empty RID if [method has_transparent_layer] is [code]false[/code]. Each pixel stores the render object ID of the last drawn transparent object, or [code]0[/code] where no transparent was drawn. Fully transparent pixels of an object also store its ID. Opaque geometry and [method get_render_object_id_texture] are not modified by transparents.
+			</description>
+		</method>
 		<method name="get_use_debanding" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -322,6 +334,12 @@
 			<param index="1" name="name" type="StringName" />
 			<description>
 				Returns [code]true[/code] if a cached texture exists for this name.
+			</description>
+		</method>
+		<method name="has_transparent_layer" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] only during [constant CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT] callbacks of Forward+ frames that rendered at least one transparent object while an effect requested [member CompositorEffect.needs_surface_buffers]. Earlier callbacks in the same frame and frames without visible transparents return [code]false[/code].
 			</description>
 		</method>
 	</methods>

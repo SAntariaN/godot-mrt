@@ -67,6 +67,8 @@
 #define RB_TEX_RENDER_OBJECT_ID SNAME("render_object_id")
 #define RB_TEX_ALBEDO SNAME("albedo")
 #define RB_TEX_DIFFUSE_LIGHT SNAME("diffuse_light")
+#define RB_TEX_TRANSPARENT_COLOR SNAME("transparent_color")
+#define RB_TEX_TRANSPARENT_RENDER_OBJECT_ID SNAME("transparent_render_object_id")
 
 class RenderSceneBuffersRD : public RenderSceneBuffers {
 	GDCLASS(RenderSceneBuffersRD, RenderSceneBuffers);
@@ -183,6 +185,7 @@ private:
 
 	// Borrowed per-view render object data state, valid during compositor callbacks.
 	RenderObjectDataViewState render_object_data_view_state;
+	bool transparent_layer_valid = false;
 
 	// Samplers.
 	RendererRD::MaterialStorage::Samplers samplers;
@@ -350,6 +353,11 @@ public:
 	bool has_render_object_data_buffer() const;
 	RID get_render_object_data_buffer() const;
 	int get_render_object_data_record_count() const;
+
+	void _set_transparent_layer_valid(bool p_valid);
+	bool has_transparent_layer() const;
+	RID get_transparent_color_texture() const;
+	RID get_transparent_render_object_id_texture() const;
 
 	RID get_velocity_depth_buffer();
 

@@ -350,8 +350,29 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors,
 	// attachments 3-5: Render Object ID, Albedo, Diffuse Light when surface buffers are requested.
 	const bool use_surface_buffers = p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS && (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SURFACE_BUFFERS);
+	const bool surface_buffer_transparent = use_surface_buffers && (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_TRANSPARENT);
 	const int color_pass_attachment_count = use_surface_buffers ? 6 : 3;
 	RD::PipelineColorBlendState::Attachment blend_attachment = blend_mode_to_blend_attachment(BlendMode(blend_mode));
+	if (surface_buffer_transparent) {
+		// The transparent layer stores premultiplied color with coverage in alpha.
+		switch (BlendMode(blend_mode)) {
+			case BLEND_MODE_ADD: {
+				// Additive fragments contribute color but never cover the opaque scene.
+				blend_attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+				blend_attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			} break;
+			case BLEND_MODE_ALPHA_TO_COVERAGE: {
+				blend_attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+				blend_attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			} break;
+			case BLEND_MODE_SUB:
+			case BLEND_MODE_MUL: {
+				WARN_PRINT_ONCE("Forward+ surface buffers do not support subtractive or multiply transparent blending in the transparent layer.");
+			} break;
+			default: {
+			} break;
+		}
+	}
 	RD::PipelineColorBlendState blend_state_color_blend;
 	blend_state_color_blend.attachments = { blend_attachment, RD::PipelineColorBlendState::Attachment(), RD::PipelineColorBlendState::Attachment() };
 	if (use_surface_buffers) {
@@ -451,11 +472,13 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 	RD::PipelineColorBlendState blend_state;
 	if (p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS) {
 		if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) {
-			if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE) {
-				multisample_state.enable_alpha_to_coverage = true;
-			} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {
-				multisample_state.enable_alpha_to_coverage = true;
-				multisample_state.enable_alpha_to_one = true;
+			if (!use_surface_buffers) {
+				if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE) {
+					multisample_state.enable_alpha_to_coverage = true;
+				} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {
+					multisample_state.enable_alpha_to_coverage = true;
+					multisample_state.enable_alpha_to_one = true;
+				}
 			}
 
 			blend_state = blend_state_color_blend;

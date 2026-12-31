@@ -79,6 +79,9 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_render_object_data_buffer"), &RenderSceneBuffersRD::has_render_object_data_buffer);
 	ClassDB::bind_method(D_METHOD("get_render_object_data_buffer"), &RenderSceneBuffersRD::get_render_object_data_buffer);
 	ClassDB::bind_method(D_METHOD("get_render_object_data_record_count"), &RenderSceneBuffersRD::get_render_object_data_record_count);
+	ClassDB::bind_method(D_METHOD("has_transparent_layer"), &RenderSceneBuffersRD::has_transparent_layer);
+	ClassDB::bind_method(D_METHOD("get_transparent_color_texture"), &RenderSceneBuffersRD::get_transparent_color_texture);
+	ClassDB::bind_method(D_METHOD("get_transparent_render_object_id_texture"), &RenderSceneBuffersRD::get_transparent_render_object_id_texture);
 
 	// Expose a few properties we're likely to use externally
 	ClassDB::bind_method(D_METHOD("get_render_target"), &RenderSceneBuffersRD::get_render_target);
@@ -149,6 +152,7 @@ void RenderSceneBuffersRD::cleanup() {
 	named_textures.clear();
 
 	render_object_data_view_state.set(RID(), 0, false);
+	transparent_layer_valid = false;
 
 	// Clear weight_buffer / blur textures.
 	for (WeightBuffers &weight_buffer : weight_buffers) {
@@ -878,6 +882,28 @@ RID RenderSceneBuffersRD::get_render_object_data_buffer() const {
 
 int RenderSceneBuffersRD::get_render_object_data_record_count() const {
 	return render_object_data_view_state.get_record_count();
+}
+
+void RenderSceneBuffersRD::_set_transparent_layer_valid(bool p_valid) {
+	transparent_layer_valid = p_valid;
+}
+
+bool RenderSceneBuffersRD::has_transparent_layer() const {
+	return transparent_layer_valid && has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_COLOR) && has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_RENDER_OBJECT_ID) && get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_COLOR).is_valid() && get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_RENDER_OBJECT_ID).is_valid();
+}
+
+RID RenderSceneBuffersRD::get_transparent_color_texture() const {
+	if (!has_transparent_layer()) {
+		return RID();
+	}
+	return get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_COLOR);
+}
+
+RID RenderSceneBuffersRD::get_transparent_render_object_id_texture() const {
+	if (!has_transparent_layer()) {
+		return RID();
+	}
+	return get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_RENDER_OBJECT_ID);
 }
 
 RID RenderSceneBuffersRD::get_velocity_depth_buffer() {

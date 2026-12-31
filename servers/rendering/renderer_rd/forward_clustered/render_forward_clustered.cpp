@@ -99,6 +99,9 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::set_surface_buffe
 		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID);
 		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
 		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_COLOR);
+		render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_RENDER_OBJECT_ID);
+		render_buffers->_set_transparent_layer_valid(false);
 	}
 }
 
@@ -113,6 +116,17 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_surface_bu
 	}
 	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT)) {
 		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT, get_diffuse_light_format(), get_diffuse_light_usage_bits());
+	}
+}
+
+void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_transparent_layer() {
+	ERR_FAIL_NULL(render_buffers);
+
+	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_COLOR)) {
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_COLOR, render_buffers->get_base_data_format(), RenderSceneBuffersRD::get_color_usage_bits(false, false, render_buffers->get_can_be_storage()));
+	}
+	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_RENDER_OBJECT_ID)) {
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_RENDER_OBJECT_ID, get_render_object_id_format(), get_render_object_id_usage_bits());
 	}
 }
 
@@ -255,6 +269,23 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 		return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth, vrs_texture);
 	} else {
 		return FramebufferCacheRD::get_singleton()->get_cache_multiview(v_count, color, specular, velocity_buffer, depth);
+	}
+}
+
+RID RenderForwardClustered::RenderBufferDataForwardClustered::get_transparent_color_pass_fb() {
+	ERR_FAIL_NULL_V(render_buffers, RID());
+
+	RID transparent_color = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_COLOR);
+	RID transparent_id = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_TRANSPARENT_RENDER_OBJECT_ID);
+	RID albedo = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO);
+	RID diffuse_light = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_DIFFUSE_LIGHT);
+	RID depth = render_buffers->get_depth_texture();
+
+	if (render_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
+		RID vrs_texture = render_buffers->get_texture(RB_SCOPE_VRS, RB_TEXTURE);
+		return FramebufferCacheRD::get_singleton()->get_cache_multiview(1, transparent_color, RID(), RID(), transparent_id, albedo, diffuse_light, depth, vrs_texture);
+	} else {
+		return FramebufferCacheRD::get_singleton()->get_cache_multiview(1, transparent_color, RID(), RID(), transparent_id, albedo, diffuse_light, depth);
 	}
 }
 
@@ -2012,6 +2043,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	ERR_FAIL_COND(rb.is_null());
+	rb->_set_transparent_layer_valid(false);
 	Ref<RenderBufferDataForwardClustered> rb_data;
 	if (rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
 		// Our forward clustered custom data buffer will only be available when we're rendering our normal view.
@@ -2760,24 +2792,38 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	RENDER_TIMESTAMP("Render 3D Transparent Pass");
 
-	RD::get_singleton()->draw_command_begin_label("Render 3D Transparent Pass");
+	const bool has_visible_transparents = !render_list[RENDER_LIST_ALPHA].elements.is_empty();
+	if (!surface_buffers || has_visible_transparents) {
+		RD::get_singleton()->draw_command_begin_label("Render 3D Transparent Pass");
 
-	uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
+		uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
 
-	rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, is_multiview, radiance_texture, samplers, transparent_pass_uniform_buffer_index, true);
+		rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, is_multiview, radiance_texture, samplers, transparent_pass_uniform_buffer_index, true);
 
-	{
-		uint32_t transparent_color_pass_flags = (color_pass_flags | uint32_t(COLOR_PASS_FLAG_TRANSPARENT)) & ~uint32_t(COLOR_PASS_FLAG_SEPARATE_SPECULAR);
-		// Motion vectors should not be overwritten by transparent objects.
-		transparent_color_pass_flags &= ~uint32_t(COLOR_PASS_FLAG_MOTION_VECTORS);
+		{
+			uint32_t transparent_color_pass_flags = (color_pass_flags | uint32_t(COLOR_PASS_FLAG_TRANSPARENT)) & ~uint32_t(COLOR_PASS_FLAG_SEPARATE_SPECULAR);
+			// Motion vectors should not be overwritten by transparent objects.
+			transparent_color_pass_flags &= ~uint32_t(COLOR_PASS_FLAG_MOTION_VECTORS);
 
-		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
-		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
-		render_list_params.surface_buffers = surface_buffers;
-		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
+			RID alpha_framebuffer;
+			BitField<RD::DrawFlags> draw_flags = RD::DRAW_DEFAULT_ALL;
+			Vector<Color> clear_colors;
+			if (surface_buffers) {
+				rb_data->ensure_transparent_layer();
+				alpha_framebuffer = rb_data->get_transparent_color_pass_fb();
+				draw_flags = RD::DrawFlags(RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_COLOR_1);
+				clear_colors.push_back(Color(0, 0, 0, 0));
+				clear_colors.push_back(Color(0, 0, 0, 0));
+			} else {
+				alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
+			}
+			RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+			render_list_params.surface_buffers = surface_buffers;
+			_render_list_with_draw_list(&render_list_params, alpha_framebuffer, draw_flags, clear_colors, 0.0f, 0u, p_render_data->render_region);
+		}
+
+		RD::get_singleton()->draw_command_end_label();
 	}
-
-	RD::get_singleton()->draw_command_end_label();
 
 	if (rb_data.is_valid() && use_msaa) {
 		RENDER_TIMESTAMP("> Resolve MSAA (Post-Transparent)");
@@ -2818,7 +2864,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	{
 		RENDER_TIMESTAMP("Process Post Transparent Compositor Effects");
+		if (surface_buffers && has_visible_transparents) {
+			rb->_set_transparent_layer_valid(true);
+		}
 		_process_compositor_effects_with_data_capture(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, p_render_data);
+		if (surface_buffers && has_visible_transparents) {
+			rb->_set_transparent_layer_valid(false);
+		}
 	}
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {

@@ -105,6 +105,7 @@ public:
 		bool surface_buffers_enabled = false;
 		void set_surface_buffers_enabled(bool p_enabled);
 		void ensure_surface_buffers();
+		void ensure_transparent_layer();
 
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -160,6 +161,7 @@ public:
 
 		RID get_color_only_fb();
 		RID get_color_pass_fb(uint32_t p_color_pass_flags);
+		RID get_transparent_color_pass_fb();
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
 		RID get_surface_buffers_only_fb();

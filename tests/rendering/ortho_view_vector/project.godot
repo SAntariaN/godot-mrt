@@ -1,0 +1,9 @@
+; Engine configuration file.
+
+config_version=5
+
+[application]
+
+config/name="Ortho View Vector Test"
+config/features=PackedStringArray("4.8", "Forward Plus")
+run/main_scene="res://test.tscn"

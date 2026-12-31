@@ -494,6 +494,13 @@ layout(set = 1, binding = 37) uniform texture2DArray sscs_buffer;
 
 #endif
 
+vec3 get_scene_view_vector(SceneData p_scene_data, vec3 p_vertex, vec3 p_eye_offset) {
+	if (bool(p_scene_data.flags & SCENE_DATA_FLAGS_CAM_ORTHOGONAL)) {
+		return vec3(0.0, 0.0, 1.0);
+	}
+	return -normalize(p_vertex - p_eye_offset);
+}
+
 vec4 normal_roughness_compatibility(vec4 p_normal_roughness) {
 	float roughness = p_normal_roughness.w;
 	if (roughness > 0.5) {

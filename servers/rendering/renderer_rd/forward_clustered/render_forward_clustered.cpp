@@ -105,15 +105,14 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::set_surface_buffe
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_surface_buffers() {
 	ERR_FAIL_NULL(render_buffers);
 
-	const bool can_be_storage = render_buffers->get_can_be_storage();
 	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID)) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, get_render_object_id_format(), get_render_object_id_usage_bits(can_be_storage));
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RENDER_OBJECT_ID, get_render_object_id_format(), get_render_object_id_usage_bits());
 	}
 	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO)) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, get_albedo_lighting_format(), get_albedo_lighting_usage_bits(can_be_storage));
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALBEDO, get_albedo_lighting_format(), get_albedo_lighting_usage_bits());
 	}
 	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING)) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, get_albedo_lighting_format(), get_albedo_lighting_usage_bits(can_be_storage));
+		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_LIGHTING, get_albedo_lighting_format(), get_albedo_lighting_usage_bits());
 	}
 }
 
@@ -343,16 +342,16 @@ RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_ren
 	return RD::DATA_FORMAT_R32_UINT;
 }
 
-uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_usage_bits(bool p_storage) {
-	return RenderSceneBuffersRD::get_color_usage_bits(false, false, p_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_usage_bits() {
+	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 }
 
 RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_format() {
 	return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 }
 
-uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_usage_bits(bool p_storage) {
-	return RenderSceneBuffersRD::get_color_usage_bits(false, false, p_storage);
+uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_usage_bits() {
+	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 }
 
 void RenderForwardClustered::setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) {
@@ -4936,11 +4935,11 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 
 	if (p_surface_buffers) {
 		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_format();
-		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_usage_bits(p_can_be_storage);
+		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_render_object_id_usage_bits();
 		attachments.push_back(attachment);
 
 		attachment.format = RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_format();
-		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_usage_bits(p_can_be_storage);
+		attachment.usage_flags = RenderForwardClustered::RenderBufferDataForwardClustered::get_albedo_lighting_usage_bits();
 		attachments.push_back(attachment);
 		attachments.push_back(attachment);
 	}

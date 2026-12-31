@@ -175,9 +175,9 @@ public:
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_render_object_id_format();
-		static uint32_t get_render_object_id_usage_bits(bool p_storage);
+		static uint32_t get_render_object_id_usage_bits();
 		static RD::DataFormat get_albedo_lighting_format();
-		static uint32_t get_albedo_lighting_usage_bits(bool p_storage);
+		static uint32_t get_albedo_lighting_usage_bits();
 	};
 
 private:
